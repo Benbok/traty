@@ -23,11 +23,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PieChart
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -67,7 +65,6 @@ import ru.my.traty.ui.charts.customChartRange
 import ru.my.traty.ui.charts.components.DateRangePickerModal
 import ru.my.traty.ui.designsystem.components.AmountSize
 import ru.my.traty.ui.designsystem.components.TratyAmountText
-import ru.my.traty.ui.designsystem.components.TratyButton
 import ru.my.traty.ui.designsystem.components.TratyCard
 import ru.my.traty.ui.designsystem.components.TratyCategoryBadge
 import ru.my.traty.ui.designsystem.components.TratyDeltaBadge
@@ -93,7 +90,7 @@ import java.time.ZoneId
 import kotlin.math.roundToInt
 
 /**
- * Экран статистики по категориям трат и комментария ИИ.
+ * Экран статистики по категориям трат.
  */
 @Composable
 fun StatsScreen(
@@ -104,6 +101,7 @@ fun StatsScreen(
     onOpenBudget: () -> Unit = {},
     onOpenDebts: () -> Unit = {},
     onOpenDebt: (Long) -> Unit = {},
+    onAskAssistant: ((String) -> Unit)? = null,
 ) {
     val period by vm.period.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
@@ -119,6 +117,7 @@ fun StatsScreen(
     val range by rangeVm.range.collectAsStateWithLifecycle()
     val customTotals by rangeVm.totals.collectAsStateWithLifecycle()
     val customPrev by rangeVm.prevTotals.collectAsStateWithLifecycle()
+    val customPreviousExpenses by rangeVm.previousExpenses.collectAsStateWithLifecycle()
     val periodExpenses = periodReport.expenses
     val customExpenses by rangeVm.expenses.collectAsStateWithLifecycle()
     val prevExpenses = periodReport.previousExpenses
@@ -156,6 +155,15 @@ fun StatsScreen(
     val prevSum = prev.sumOf { it.total }
     val expenses = if (custom) customExpenses else periodExpenses
     val breakdowns = remember(expenses) { CategoryBreakdowns.build(expenses) }
+    val observationWindow = range?.let { it.first..it.second } ?: (period.startDate..period.endDate)
+    val observationComparison = range?.let { previousRange(it.first, it.second) }?.let { it.first..it.second }
+        ?: period.previous(settings.periodStartDay).let { it.startDate..it.endDate }
+    val observations by rememberStatsObservations(
+        current = expenses,
+        previous = if (custom) customPreviousExpenses else prevExpenses,
+        window = observationWindow,
+        previousWindow = observationComparison,
+    )
     val periodWindow = remember(period, range) {
         val zone = ZoneId.systemDefault()
         range?.let {
@@ -302,6 +310,12 @@ fun StatsScreen(
             }
         }
 
+        if (observations.hasObservations) {
+            item(key = "observations", contentType = "observations") {
+                StatsObservationCard(observations, onOpenExpense = { vm.editing = it }, onAskAssistant = onAskAssistant)
+            }
+        }
+
         if (totals.isNotEmpty()) {
             item(key = "ring", contentType = "ring") { CategoryRingCard(slices = ringSlices, sum = sum) }
         }
@@ -443,58 +457,6 @@ fun StatsScreen(
             }
         }
 
-        // Комментарий ИИ считается по расчётному периоду, поэтому в режиме «Даты» его не показываем
-        if (!custom) item {
-            TratyCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(TratyTheme.spacing.lg),
-                backgroundColor = TratyTheme.colors.surfaceContainer,
-            ) {
-                Column(Modifier.padding(TratyTheme.spacing.lg)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Filled.AutoAwesome,
-                            contentDescription = null,
-                            tint = TratyTheme.colors.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Spacer(Modifier.width(TratyTheme.spacing.sm))
-                        Text("Комментарий ИИ", style = TratyTheme.typography.titleMedium)
-                    }
-
-                    Spacer(Modifier.height(TratyTheme.spacing.xs))
-
-                    Text(
-                        text = "Отправляются только суммы по категориям — без мест и заметок.",
-                        style = TratyTheme.typography.bodySmall,
-                        color = TratyTheme.colors.onSurfaceVariant,
-                    )
-
-                    Spacer(Modifier.height(TratyTheme.spacing.md))
-
-                    vm.insight?.let {
-                        Text(
-                            text = it,
-                            style = TratyTheme.typography.bodyMedium,
-                            color = TratyTheme.colors.onSurface,
-                        )
-                        Spacer(Modifier.height(TratyTheme.spacing.md))
-                    }
-
-                    if (vm.insightBusy) {
-                        CircularProgressIndicator(
-                            color = TratyTheme.colors.primary,
-                            modifier = Modifier.size(28.dp),
-                        )
-                    } else {
-                        TratyButton(onClick = { vm.requestInsight(periodTotals, periodPrev) }) {
-                            Text(if (vm.insight == null) "Получить анализ" else "Обновить анализ")
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 

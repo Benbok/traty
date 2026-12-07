@@ -145,22 +145,7 @@ object AssistantEngine {
             Intents.COMPARE -> {
                 val (cFrom, cTo) = compareRange(q, from, to, period, ctx)
                 val other = Picked(rowsIn(cFrom, cTo), filter, ctx)
-                val cur = picked.sum
-                val prev = other.sum
-                val diff = cur - prev
-                val changes = PeriodComparison.changes(totals(rows), totals(other.rows)).take(5)
-                val facts = buildString {
-                    append(base)
-                    appendLine("Сравнение${subject?.let { " ($it)" }.orEmpty()}:")
-                    appendLine("- $span: ${formatRub(cur)}")
-                    appendLine("- ${span(cFrom, cTo)}: ${formatRub(prev)}")
-                    appendLine("Разница: ${signed(diff)}${percent(diff, prev)?.let { " ($it)" }.orEmpty()}.")
-                    if (filter.isEmpty && changes.isNotEmpty()) {
-                        appendLine("Что изменилось сильнее всего:")
-                        changes.forEach { c -> appendLine("- ${c.name}: ${formatRub(c.current)} против ${formatRub(c.previous)} (${signed(c.diff)})") }
-                    }
-                }
-                AssistantData(facts, signed(diff), "$span против ${span(cFrom, cTo)}", ids(rows))
+                AssistantSpending.compare(picked, other, filter.isEmpty, span, span(cFrom, cTo), subject, base)
             }
 
             Intents.AVERAGE -> AssistantSpending.average(picked, from, to, span, subject, base)

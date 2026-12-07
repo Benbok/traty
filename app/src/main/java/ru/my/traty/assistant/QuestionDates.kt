@@ -4,6 +4,8 @@ import ru.my.traty.data.period.BillingPeriod
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.time.format.ResolverStyle
 
 /** Отрезок дат, названный в вопросе («в октябре», «летом», «вчера»), включительно. */
 data class DateSpan(val from: LocalDate, val to: LocalDate)
@@ -105,11 +107,25 @@ object QuestionDates {
         else -> null
     }
 
+    private val numericDate = DateTimeFormatter.ofPattern("dd.MM.uuuu").withResolverStyle(ResolverStyle.STRICT)
+
+    private fun parseNumericDate(text: String): LocalDate? =
+        runCatching { LocalDate.parse(text, numericDate) }.getOrNull()
+
     private fun rules(today: LocalDate, startDay: Int, joinMonths: Boolean): List<Rule> {
         val period = BillingPeriod.containing(today, startDay)
         val monday = today.with(DayOfWeek.MONDAY)
         val year = "(?:\\s+(\\d{4})(?:\\s*г\\S*)?)?"
+        val numeric = """(\d{2}\.\d{2}\.\d{4})"""
         return listOf(
+            Rule("""(?:с|от)\s+$numeric\s+(?:по|до)\s+$numeric""") { m ->
+                val from = parseNumericDate(m.groupValues[1]) ?: return@Rule null
+                val to = parseNumericDate(m.groupValues[2]) ?: return@Rule null
+                DateSpan(minOf(from, to), maxOf(from, to))
+            },
+            Rule(numeric) { m ->
+                parseNumericDate(m.groupValues[1])?.let { DateSpan(it, it) }
+            },
             // «с 1 по 10 октября», «с 5 октября по 3 ноября 2025»
             Rule("с\\s+(\\d{1,2})(?:\\s+$MONTH)?\\s+(?:по|до)\\s+(\\d{1,2})\\s+$MONTH$year") { m ->
                 val g = m.groupValues

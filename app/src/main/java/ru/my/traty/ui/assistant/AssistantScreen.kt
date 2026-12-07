@@ -32,12 +32,9 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -63,14 +60,12 @@ import ru.my.traty.speech.SpeechEngines
 import ru.my.traty.ui.capture.ChimeRecordCues
 import ru.my.traty.ui.capture.RecordController
 import ru.my.traty.ui.capture.RecordState
-import ru.my.traty.ui.designsystem.components.AmountSize
-import ru.my.traty.ui.designsystem.components.TratyAmountText
 import ru.my.traty.ui.designsystem.components.TratyCard
 import ru.my.traty.ui.designsystem.components.TratyHeaderCard
 import ru.my.traty.ui.designsystem.components.TratyIconButton
 import ru.my.traty.ui.designsystem.components.TratyTextButton
 import ru.my.traty.ui.designsystem.theme.TratyTheme
-import ru.my.traty.ui.home.ExpenseRow
+import ru.my.traty.ui.home.ExpenseListSheet
 import ru.my.traty.ui.stats.ModeChip
 
 /** Готовые вопросы на пустом экране: чтобы не думать, что спросить. */
@@ -97,10 +92,18 @@ fun AssistantScreen(
     onOpenRecurring: () -> Unit = {},
     onOpenDebts: () -> Unit = {},
     onOpenExpense: (ExpenseWithCategory) -> Unit = {},
+    draftQuestion: String? = null,
+    onDraftOpened: () -> Unit = {},
 ) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var input by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(draftQuestion) {
+        if (draftQuestion != null) {
+            input = draftQuestion
+            onDraftOpened()
+        }
+    }
 
     val recorder = remember { RecordController({ SpeechEngines.create(context, vm.settings.value) }, ChimeRecordCues()) { vm.ask(it) } }
     DisposableEffect(recorder) { onDispose { recorder.cancel() } }
@@ -182,8 +185,9 @@ fun AssistantScreen(
     }
 
     vm.sheetRows?.let { rows ->
-        ExpensesSheet(
-            rows,
+        ExpenseListSheet(
+            title = "Траты из ответа",
+            rows = rows,
             onOpenExpense = {
                 vm.closeSheet()
                 onOpenExpense(it)
@@ -390,26 +394,6 @@ private fun InputBar(
                     modifier = Modifier.size(48.dp),
                 )
             }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ExpensesSheet(rows: List<ExpenseWithCategory>, onOpenExpense: (ExpenseWithCategory) -> Unit, onDismiss: () -> Unit) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
-        containerColor = TratyTheme.colors.surface,
-    ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = TratyTheme.spacing.lg)) {
-            Text("Траты из ответа", style = TratyTheme.typography.titleMedium)
-            TratyAmountText(amountKopecks = rows.sumOf { it.expense.amountKopecks }, size = AmountSize.LARGE)
-            Text("Записей: ${rows.size}", style = TratyTheme.typography.bodySmall, color = TratyTheme.colors.onSurfaceVariant)
-        }
-        LazyColumn(Modifier.fillMaxWidth()) {
-            items(rows, key = { it.expense.id }) { r -> ExpenseRow(r, onClick = { onOpenExpense(r) }) }
-            item { Spacer(Modifier.height(TratyTheme.spacing.lg)) }
         }
     }
 }

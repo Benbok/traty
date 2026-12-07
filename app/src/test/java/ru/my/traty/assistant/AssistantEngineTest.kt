@@ -99,6 +99,28 @@ class AssistantEngineTest {
     }
 
     @Test
+    fun comparisonFromStatisticsPreservesBothNumericDateRangesAndExplainsTheChange() {
+        val question = "Сравни траты в категории «Продукты» с 01.11.2026 по 09.11.2026 " +
+            "и с 01.10.2026 по 09.10.2026. Какие записи сильнее всего повлияли на разницу?"
+        val guessed = QuestionRules.guess(question, categories)
+        val query = QuestionRules.resolve(question, null, guessed, today, 1)
+        val modelProductReport = AssistantQuery(intent = Intents.PRODUCT_REPORT)
+        assertEquals(query, QuestionRules.resolve(question, modelProductReport, guessed, today, 1))
+        assertEquals(Intents.COMPARE, query.intent)
+        assertEquals("2026-11-01", query.from)
+        assertEquals("2026-11-09", query.to)
+        assertEquals("2026-10-01", query.compareFrom)
+        assertEquals("2026-10-09", query.compareTo)
+
+        val result = run(query)
+        assertEquals("$query\n${result.facts}\n${result.direct}", "+1 100 ₽", result.headline)
+        assertEquals(listOf(3L, 2L, 1L), result.expenseIds)
+        assertTrue(result.facts, "Записей: 3 и 1." in result.facts)
+        assertTrue(result.facts, "Без самой крупной записи: 1 600 ₽." in result.facts)
+        assertFalse(result.facts, "Магнит" in result.facts)
+    }
+
+    @Test
     fun placeMatchesIgnoringCase() {
         val d = run(AssistantQuery(intent = Intents.TOTAL, place = "Пятёрочка"))
         assertEquals(2, d.expenseIds.size)

@@ -49,9 +49,20 @@ class StatsRangeViewModel(app: Application) : AndroidViewModel(app) {
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    /** Траты за предыдущий отрезок такой же длины — для сравнения. */
-    val prevTotals: StateFlow<List<CategoryTotal>> = _range
-        .flatMapLatest { r -> totalsFor(r?.let { previousRange(it.first, it.second) }) }
+    /** Записи за предыдущий отрезок такой же длины — для сравнения. */
+    val previousExpenses: StateFlow<List<ExpenseWithCategory>> = _range
+        .flatMapLatest { r ->
+            if (r == null) flowOf(emptyList())
+            else {
+                val (start, end) = previousRange(r.first, r.second)
+                val previous = customChartRange(start, end, zone)
+                c.financialReports.expenses(previous.startMillis, previous.endMillis)
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val prevTotals: StateFlow<List<CategoryTotal>> = previousExpenses
+        .map(::reportTotals)
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private fun totalsFor(r: Pair<LocalDate, LocalDate>?): Flow<List<CategoryTotal>> {

@@ -37,7 +37,6 @@ import ru.my.traty.speech.ModelState
 import ru.my.traty.backup.CsvBackup
 import ru.my.traty.backup.CsvImporter
 import ru.my.traty.data.AppSettings
-import ru.my.traty.data.CategoryTotal
 import ru.my.traty.data.CategoryWithSubs
 import ru.my.traty.data.Expense
 import ru.my.traty.data.ExpenseSource
@@ -182,11 +181,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Трата, для которой предлагается создать правило «место → категория». */
     var ruleOffer by mutableStateOf<RuleOffer?>(null)
 
-    var insight by mutableStateOf<String?>(null)
-        private set
-    var insightBusy by mutableStateOf(false)
-        private set
-
     init {
         // Смена дня начала периода в настройках: пересчитываем текущий период
         viewModelScope.launch {
@@ -194,7 +188,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (day != startDay) {
                     startDay = day
                     _period.value = BillingPeriod.containing(_selectedDate.value ?: LocalDate.now(), day)
-                    insight = null
                 }
             }
         }
@@ -204,7 +197,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _selectedDate.value = date
         if (date != null && date !in _period.value) {
             _period.value = BillingPeriod.containing(date, startDay)
-            insight = null
         }
     }
 
@@ -233,13 +225,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun prevBillingPeriod() {
         _selectedDate.value = null
         _period.value = _period.value.previous(startDay)
-        insight = null
     }
 
     fun nextBillingPeriod() {
         _selectedDate.value = null
         _period.value = _period.value.next(startDay)
-        insight = null
     }
 
     /**
@@ -440,37 +430,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             throw e
         } catch (e: Exception) {
             "${client.name}: ошибка — ${e.message}"
-        }
-    }
-
-    /** ИИ получает только агрегированные суммы по категориям, без мест и заметок. */
-    fun requestInsight(cur: List<CategoryTotal>, previous: List<CategoryTotal>) {
-        val client = c.llm(settings.value) ?: run { message = "Для комментария нужен ИИ (Настройки)"; return }
-        if (cur.isEmpty()) { message = "За этот период трат нет"; return }
-        val prev = previous.associate { it.categoryId to it.total }
-        val summary = buildString {
-            appendLine("Период: ${formatPeriod(_period.value, startDay)}. Траты по категориям (₽), в скобках — прошлый период:")
-            cur.forEach { t -> appendLine("- ${t.name}: ${t.total / 100} (${(prev[t.categoryId] ?: 0) / 100})") }
-            appendLine("Итого: ${cur.sumOf { it.total } / 100} (прошлый период ${prev.values.sum() / 100})")
-        }
-        viewModelScope.launch {
-            insightBusy = true
-            insight = try {
-                client.complete(
-                    system = "Ты личный финансовый помощник. По сводке трат дай 3–5 коротких наблюдений на русском: " +
-                        "что выросло или снизилось, где можно сэкономить. Без вступлений, маркированным списком. " +
-                        "Если в сводке есть категория «Неучтённые» — говори о ней спокойно и поддерживающе, без упрёков; " +
-                        "это деньги, потраченные вне записей.",
-                    user = summary,
-                    jsonMode = false,
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                "Ошибка: ${e.message}"
-            } finally {
-                insightBusy = false
-            }
         }
     }
 

@@ -4,6 +4,7 @@ package ru.my.traty.assistant
 // Вынесено из AssistantEngine: при вопросе про товар каждая трата засчитывается ценой самих товаров.
 
 import ru.my.traty.data.ExpenseWithCategory
+import ru.my.traty.data.PeriodComparison
 import ru.my.traty.ui.formatRub
 import java.time.LocalDate
 import java.time.ZoneId
@@ -115,6 +116,43 @@ internal object AssistantSpending {
             top?.let { "${it.first} · $span" },
             top?.second?.let { ids(it) }.orEmpty(),
         )
+    }
+
+    fun compare(
+        current: Picked,
+        previous: Picked,
+        unfiltered: Boolean,
+        currentSpan: String,
+        previousSpan: String,
+        subject: String?,
+        base: String,
+    ): AssistantData {
+        val sum = current.sum
+        val previousSum = previous.sum
+        val difference = sum - previousSum
+        val facts = buildString {
+            append(base)
+            appendLine("Сравнение${about(subject)}:")
+            appendLine("- $currentSpan: ${formatRub(sum)}")
+            appendLine("- $previousSpan: ${formatRub(previousSum)}")
+            appendLine("Разница: ${signed(difference)}${percent(difference, previousSum)?.let { " ($it)" }.orEmpty()}.")
+            if (unfiltered) {
+                val changes = PeriodComparison.top(totals(current.rows), totals(previous.rows), n = 5)
+                if (changes.isNotEmpty()) appendLine("Что изменилось сильнее всего:")
+                changes.forEach { c ->
+                    appendLine("- ${c.name}: ${formatRub(c.current)} против ${formatRub(c.previous)} (${signed(c.diff)})")
+                }
+            } else if (current.rows.isNotEmpty() && previous.rows.isNotEmpty()) {
+                appendLine("Записей: ${current.rows.size} и ${previous.rows.size}.")
+                appendLine("В среднем на запись: ${formatRub(sum / current.rows.size)} и ${formatRub(previousSum / previous.rows.size)}.")
+                if (difference > 0) {
+                    val largest = current.rows.maxOf(current::amount)
+                    appendLine("Самая крупная запись текущего отрезка: ${formatRub(largest)}.")
+                    appendLine("Без самой крупной записи: ${formatRub(sum - largest)}.")
+                }
+            }
+        }
+        return AssistantData(facts, signed(difference), "$currentSpan против $previousSpan", ids(current.rows))
     }
 
     fun average(p: Picked, from: LocalDate, to: LocalDate, span: String, subject: String?, base: String): AssistantData {

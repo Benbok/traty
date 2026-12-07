@@ -90,6 +90,11 @@ object QuestionRules {
         return (subs + cats).distinct()
     }
 
+    private val explicitCategoryComparison = Regex(
+        """^сравни\s+траты\s+в\s+категории\s+«([^»]+)»(?=\s|$)""",
+        RegexOption.IGNORE_CASE,
+    )
+
     /**
      * Итоговый запрос: ответ ИИ, а если его нет или ИИ не узнал вопрос — правила.
      * Поверх — явные команды ([AssistantQueries.correct]) и даты из вопроса ([QuestionDates]).
@@ -103,6 +108,14 @@ object QuestionRules {
         previous: AssistantQuery? = null,
         categories: List<CategoryWithSubs> = emptyList(),
     ): AssistantQuery {
+        explicitCategoryComparison.find(question)?.let { match ->
+            val dates = question.substring(match.range.last + 1)
+            if (dates.trimStart().matches(Regex("""с\s+\d{2}\.\d{2}\.\d{4}.*""", RegexOption.DOT_MATCHES_ALL))) {
+                val comparison = AssistantQuery(intent = Intents.COMPARE, categories = listOf(match.groupValues[1]))
+                val scoped = QuestionDates.apply(dates, comparison, today, startDay)
+                if (scoped.compareFrom != null) return scoped
+            }
+        }
         AssistantLabelQuestions.resolve(question, guessed, fromAi, previous, categories, today, startDay)?.let { return it }
         ProductReportRequest.resolve(question, fromAi, guessed, previous, today, startDay)?.let { return it }
         if (fromAi?.intent !in IntentRegistry.COMMANDS &&
