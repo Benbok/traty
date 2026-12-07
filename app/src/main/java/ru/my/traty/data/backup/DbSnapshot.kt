@@ -9,6 +9,8 @@ import ru.my.traty.data.Recurring
 import ru.my.traty.data.Rule
 import ru.my.traty.data.Subcategory
 import ru.my.traty.data.Template
+import ru.my.traty.data.apartments.UtilityBillDetails
+import ru.my.traty.data.apartments.UtilityTemplate
 import ru.my.traty.data.budget.Budget
 import ru.my.traty.data.budget.MonthBudget
 import ru.my.traty.data.debt.Debt
@@ -41,4 +43,6 @@ data class DbSnapshot(
     val pendingPhrases: List<PendingPhrase> = emptyList(),
     val purchaseGoals: List<PurchaseGoal> = emptyList(),
     val purchaseContributions: List<PurchaseContribution> = emptyList(),
+    val utilityBills: List<UtilityBillDetails> = emptyList(),
+    val utilityTemplates: List<UtilityTemplate> = emptyList(),
 )

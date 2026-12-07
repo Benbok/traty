@@ -69,6 +69,7 @@ fun TratyRoot(
     onPurchaseGoalsRevealed: () -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(TratyNavTab.HOME) }
+    var assistantDraft by rememberSaveable { mutableStateOf<String?>(null) }
     var showCategories by rememberSaveable { mutableStateOf(false) }
     var showApartments by rememberSaveable { mutableStateOf(false) }
     var showRules by rememberSaveable { mutableStateOf(false) }
@@ -151,7 +152,13 @@ fun TratyRoot(
             },
             containerColor = TratyTheme.colors.background,
             bottomBar = {
-                if (!showApartments) TratyBottomBar(tab, onSelect = { tab = it })
+                TratyBottomBar(
+                    tab,
+                    onSelect = {
+                        tab = it
+                        showApartments = false
+                    },
+                )
             },
         ) { pad ->
             Box(
@@ -171,6 +178,7 @@ fun TratyRoot(
                         onOpenPurchases = { showPurchaseGoals = true },
                         revealPurchaseGoals = revealPurchaseGoals,
                         onPurchaseGoalsRevealed = onPurchaseGoalsRevealed,
+                        onOpenApartments = { showApartments = true },
                     )
                     TratyNavTab.CHARTS -> ChartsScreen()
                     TratyNavTab.STATS -> StatsScreen(
@@ -178,17 +186,22 @@ fun TratyRoot(
                         onOpenBudget = { showBudget = true },
                         onOpenDebts = { showDebtsList = true },
                         onOpenDebt = { selectedDebtId = it },
+                        onAskAssistant = { question ->
+                            assistantDraft = question
+                            tab = TratyNavTab.ASSISTANT
+                        },
                     )
                     TratyNavTab.ASSISTANT -> AssistantScreen(
                         onOpenBudget = { showBudget = true },
                         onOpenRecurring = { showRecurring = true },
                         onOpenDebts = { showDebtsList = true },
                         onOpenExpense = { vm.editing = it },
+                        draftQuestion = assistantDraft,
+                        onDraftOpened = { assistantDraft = null },
                     )
                     TratyNavTab.SETTINGS -> SettingsScreen(
                         vm,
                         onOpenCategories = { showCategories = true },
-                        onOpenApartments = { showApartments = true },
                         onOpenReconcile = { reconcileMode = ReconcileMode.NORMAL },
                         onRedoReconcile = { reconcileMode = ReconcileMode.REDO },
                         onOpenRules = { showRules = true },

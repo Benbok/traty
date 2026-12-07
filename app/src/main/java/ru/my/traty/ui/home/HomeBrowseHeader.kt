@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Apartment
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Search
@@ -47,12 +48,21 @@ internal fun HomeBrowseHeader(
     onPickDate: () -> Unit,
     onClearDate: () -> Unit,
     onCreatePurchase: () -> Unit,
+    onOpenApartments: () -> Unit = {},
 ) {
     TratyHeaderCard(
         title = "Траты",
         subtitle = if (selectedDate != null) "День: ${formatDate(selectedDate)}" else "Учёт расходов и доходов",
         icon = Icons.AutoMirrored.Filled.ReceiptLong,
         actions = {
+            TratyIconButton(
+                icon = Icons.Filled.Apartment,
+                contentDescription = "Квартиры",
+                onClick = onOpenApartments,
+                containerColor = TratyTheme.colors.surfaceContainer,
+                tint = TratyTheme.colors.primary,
+                modifier = Modifier.size(40.dp),
+            )
             PurchaseGoalAddButton(onClick = onCreatePurchase)
             TratyIconButton(
                 icon = Icons.Filled.Search,

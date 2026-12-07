@@ -14,6 +14,8 @@ import ru.my.traty.data.apartments.*
 import ru.my.traty.ui.designsystem.components.*
 import ru.my.traty.ui.designsystem.components.TratyDropdownMenuItem
 import ru.my.traty.ui.designsystem.theme.TratyTheme
+import ru.my.traty.ui.formatRub
+import java.time.YearMonth
 import java.util.Locale
 
 internal fun registerTitle(code: String) = if (code == "TOTAL") "Общее показание" else "Тариф $code"
@@ -70,11 +72,14 @@ internal fun HousingValue(value: String, unit: String, large: Boolean = false, m
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ApartmentSummaryCard(
     value: Apartment,
     meterCount: Int,
     resources: List<ResourceType>,
+    submissions: List<UtilityMeterReading>,
+    utilitySummary: UtilityMonthSummary?,
     onOpen: () -> Unit,
     actions: @Composable () -> Unit,
 ) {
@@ -83,16 +88,42 @@ internal fun ApartmentSummaryCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TratyIllustrationBadge(R.drawable.ic_category_home, size = 44.dp)
                 Spacer(Modifier.width(TratyTheme.spacing.sm))
-                Column(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(value.name, style = TratyTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     value.address?.takeIf { it.isNotBlank() }?.let { HousingHint(it) }
                 }
                 actions()
             }
+            val showBadges = submissions.isNotEmpty() || (utilitySummary != null && utilitySummary.entries.isNotEmpty())
+            if (showBadges) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(TratyTheme.spacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(TratyTheme.spacing.xs),
+                ) {
+                    HousingSubmissionOverview(submissions)
+                    utilitySummary?.let { summary ->
+                        val unpaid = (summary.totalAccruedKopecks - summary.totalPaidKopecks).coerceAtLeast(0L)
+                        when {
+                            summary.totalAccruedKopecks > 0L && unpaid == 0L -> HousingStatusBadge(
+                                "ЖКУ: оплачено ${formatRub(summary.totalPaidKopecks)}",
+                                HousingBadgeTone.POSITIVE,
+                            )
+                            unpaid > 0L -> HousingStatusBadge(
+                                "ЖКУ к оплате: ${formatRub(unpaid)}",
+                                HousingBadgeTone.WARNING,
+                            )
+                            summary.pendingTemplateCount > 0 -> HousingStatusBadge(
+                                "ЖКУ: ждут ввода ${summary.pendingTemplateCount}",
+                                HousingBadgeTone.NEUTRAL,
+                            )
+                        }
+                    }
+                }
+            }
             HorizontalDivider(color = TratyTheme.colors.borderSubtle)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(TratyTheme.spacing.sm)) {
                 Text(
-                    if (value.archived) "Квартира в архиве" else "Активных счётчиков: $meterCount",
+                    if (value.archived) "Квартира в архиве" else "Счётчиков: $meterCount",
                     modifier = Modifier.weight(1f),
                     style = TratyTheme.typography.labelLarge,
                     color = TratyTheme.colors.onSurfaceVariant,
@@ -124,6 +155,7 @@ internal fun meterSummarySubtitle(
 internal fun MeterSummaryCard(
     value: Meter,
     snapshot: ApartmentSnapshot,
+    submission: UtilityMeterReading?,
     onOpen: () -> Unit,
     actions: @Composable () -> Unit,
 ) {
@@ -134,7 +166,7 @@ internal fun MeterSummaryCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TratyIllustrationBadge(resource.illustration, size = 44.dp)
                 Spacer(Modifier.width(TratyTheme.spacing.sm))
-                Column(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(value.name, style = TratyTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
                         meterSummarySubtitle(value, resource),
@@ -144,6 +176,7 @@ internal fun MeterSummaryCard(
                 }
                 actions()
             }
+            if (submission != null) MeterSubmissionStatus(submission)
             val latest = series.mapNotNull { reg -> reg.points.maxByOrNull { it.measuredAt }?.let { reg to it } }
             if (latest.isEmpty()) HousingHint("Нет показаний · откройте счётчик для ввода")
             else {
@@ -163,22 +196,43 @@ internal fun MeterSummaryCard(
 }
 
 @Composable
-internal fun ResourceSummaryCard(resource: ResourceType, meters: List<Meter>, snapshot: ApartmentSnapshot, onOpen: () -> Unit) {
+internal fun ResourceSummaryCard(
+    resource: ResourceType,
+    meters: List<Meter>,
+    snapshot: ApartmentSnapshot,
+    month: YearMonth,
+    onOpen: () -> Unit,
+) {
     val active = meters.filterNot { it.archived }
-    val comparison = ConsumptionGroups.lastComparison(snapshot.series(active.map { it.id }.toSet()))
-    TratyTonalCard(Modifier.fillMaxWidth(), onClick = onOpen) {
+    val activeSeries = snapshot.series(active.map { it.id }.toSet())
+    val allSeries = snapshot.series(meters.map { it.id }.toSet())
+    val monthResult = remember(allSeries, month) {
+        val from = ReadingDates.encode(month.atDay(1))
+        val to = ReadingDates.encode(month.plusMonths(1).atDay(1))
+        runCatching { ConsumptionPeriod.calculate(allSeries, from, to) }.getOrNull()
+    }
+    val comparison = remember(activeSeries) { ConsumptionGroups.lastComparison(activeSeries) }
+    TratyCard(Modifier.fillMaxWidth(), onClick = onOpen) {
         Column(Modifier.padding(TratyTheme.spacing.md), verticalArrangement = Arrangement.spacedBy(TratyTheme.spacing.sm)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TratyIllustrationBadge(resource.illustration, size = 24.dp)
+                TratyIllustrationBadge(resource.illustration, size = 32.dp)
                 Spacer(Modifier.width(TratyTheme.spacing.sm))
                 Text(resource.title, modifier = Modifier.weight(1f), style = TratyTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Icon(Icons.Filled.ChevronRight, null, tint = TratyTheme.colors.onSurfaceVariant)
             }
-            if (comparison == null) HousingHint("Общий расход пока не рассчитан")
-            else {
-                HousingValue(ReadingValues.format(comparison.current.milli), resource.unit, large = true)
-                HousingHint("${HousingDates.format(comparison.current.from)} — ${HousingDates.format(comparison.current.to)}")
+            when {
+                monthResult != null -> {
+                    HousingValue(ReadingValues.format(monthResult.milli), resource.unit, large = true)
+                    val label = if (monthResult.estimated) "Оценка за выбранный месяц" else "Расход за выбранный месяц"
+                    HousingStatusBadge(label, if (monthResult.complete) HousingBadgeTone.POSITIVE else HousingBadgeTone.NEUTRAL)
+                }
+                comparison != null -> {
+                    HousingValue(ReadingValues.format(comparison.current.milli), resource.unit, large = true)
+                    HousingHint("${HousingDates.format(comparison.current.from)} — ${HousingDates.format(comparison.current.to)}")
+                }
+                else -> HousingHint("Для расчёта за месяц нужны два замера")
             }
+            HorizontalDivider(color = TratyTheme.colors.borderSubtle)
             Text(
                 "Активных приборов: ${active.size} · Подробнее о потреблении",
                 style = TratyTheme.typography.bodySmall,

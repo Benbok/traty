@@ -1,0 +1,238 @@
+package ru.my.traty.ui.apartments
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import ru.my.traty.data.apartments.*
+import ru.my.traty.ui.designsystem.components.*
+import ru.my.traty.ui.designsystem.theme.TratyTheme
+import ru.my.traty.ui.formatRub
+
+internal fun LazyListScope.utilityPaymentsTab(
+    apartmentId: Long,
+    monthKey: Int,
+    summary: UtilityMonthSummary?,
+    ready: Boolean,
+    onAddService: () -> Unit,
+    onEditService: (UtilityServiceDraft) -> Unit,
+    onEditLegacyBill: (UtilityBillDraft) -> Unit,
+    onPay: (UtilityBillDetails) -> Unit,
+    onUnlink: (UtilityBillDetails) -> Unit,
+    onDeleteBill: (UtilityBillDetails) -> Unit,
+    onDeleteTemplate: (UtilityTemplate) -> Unit,
+) {
+    if (summary == null) {
+        item(key = "payments-loading") { HousingHint("Загружаем начисления…") }
+        return
+    }
+    val entered = summary.entries.filterIsInstance<UtilityMonthlyEntry.Entered>()
+    val pending = summary.entries.filterIsInstance<UtilityMonthlyEntry.PendingTemplate>()
+
+    if (entered.isEmpty() && pending.isEmpty()) {
+        item(key = "payments-empty") {
+            TratyEmptyState(
+                icon = Icons.AutoMirrored.Filled.ReceiptLong,
+                title = "Начислений пока нет",
+                description = "Нажмите на микрофон внизу и скажите, например: «Электроснабжение 1800, Мосэнергосбыт л/с 123»",
+                action = {
+                    TratyTextButton(onClick = onAddService, enabled = ready) {
+                        Text("Добавить вручную")
+                    }
+                },
+            )
+        }
+        return
+    }
+
+    if (entered.isNotEmpty()) {
+        item(key = "payments-summary-card") {
+            UtilityMonthOverviewCard(summary)
+        }
+        items(entered, key = { "bill-${it.details.bill.id}" }) { item ->
+            UtilityEnteredServiceCard(
+                item = item,
+                ready = ready,
+                onEdit = {
+                    if (item.details.charges.size > 1) {
+                        onEditLegacyBill(UtilityBillDraft(item.details.bill, item.details.charges))
+                    } else {
+                        onEditService(UtilityServiceDraft.fromEntered(item.details, item.template))
+                    }
+                },
+                onPay = { onPay(item.details) },
+                onUnlink = { onUnlink(item.details) },
+                onDelete = { onDeleteBill(item.details) },
+            )
+        }
+    }
+
+    if (pending.isNotEmpty()) {
+        item(key = "payments-pending-title") {
+            HousingSectionTitle("Формат квартиры · ждут ввода")
+        }
+        items(pending, key = { "tpl-${it.template.id}" }) { entry ->
+            UtilityPendingTemplateCard(
+                entry = entry,
+                ready = ready,
+                onFill = { onEditService(UtilityServiceDraft.fromTemplate(apartmentId, monthKey, entry)) },
+                onEditTemplate = {
+                    onEditService(
+                        UtilityServiceDraft(
+                            apartmentId = apartmentId,
+                            month = monthKey,
+                            templateId = entry.template.id,
+                            name = entry.template.name,
+                            note = entry.template.note,
+                            templateOnly = true,
+                        ),
+                    )
+                },
+                onRemoveTemplate = { onDeleteTemplate(entry.template) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun UtilityMonthOverviewCard(summary: UtilityMonthSummary) {
+    val left = (summary.totalAccruedKopecks - summary.totalPaidKopecks).coerceAtLeast(0L)
+    TratyTonalCard(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(TratyTheme.spacing.md),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TratyTheme.spacing.xxs)) {
+                Text("Начислено", style = TratyTheme.typography.labelMedium, color = TratyTheme.colors.onSurfaceVariant)
+                HousingValue(formatRub(summary.totalAccruedKopecks), "")
+            }
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(TratyTheme.spacing.xxs)) {
+                Text(
+                    if (left == 0L && summary.totalAccruedKopecks > 0L) "Оплачено полностью" else "К оплате",
+                    style = TratyTheme.typography.labelMedium,
+                    color = TratyTheme.colors.onSurfaceVariant,
+                )
+                Text(
+                    formatRub(if (left == 0L && summary.totalAccruedKopecks > 0L) summary.totalPaidKopecks else left),
+                    style = TratyTheme.typography.largeAmount.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (left > 0L) TratyTheme.colors.expense else TratyTheme.colors.primary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UtilityEnteredServiceCard(
+    item: UtilityMonthlyEntry.Entered,
+    ready: Boolean,
+    onEdit: () -> Unit,
+    onPay: () -> Unit,
+    onUnlink: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val details = item.details
+    val paid = details.payment != null
+    val noteText = details.bill.note?.takeIf { it.isNotBlank() } ?: item.template?.note?.takeIf { it.isNotBlank() }
+    TratyCard(Modifier.fillMaxWidth(), onClick = if (ready) onEdit else null) {
+        Column(
+            Modifier.padding(TratyTheme.spacing.md),
+            verticalArrangement = Arrangement.spacedBy(TratyTheme.spacing.sm),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TratyTheme.spacing.xxs)) {
+                    Text(details.bill.title, style = TratyTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    if (!noteText.isNullOrBlank()) {
+                        Text(noteText, style = TratyTheme.typography.bodySmall, color = TratyTheme.colors.onSurfaceVariant)
+                    }
+                }
+                Spacer(Modifier.width(TratyTheme.spacing.sm))
+                Text(
+                    formatRub(details.totalKopecks),
+                    style = TratyTheme.typography.largeAmount.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.SemiBold,
+                    color = TratyTheme.colors.onSurface,
+                )
+                HousingMenu(
+                    description = "Действия с начислением ${details.bill.title}",
+                    onEdit = onEdit,
+                    onDelete = onDelete,
+                )
+            }
+            if (details.charges.size > 1) {
+                HorizontalDivider(color = TratyTheme.colors.borderSubtle)
+                details.charges.forEach { charge ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(charge.name, style = TratyTheme.typography.bodySmall, color = TratyTheme.colors.onSurfaceVariant)
+                        Text(formatRub(charge.amountKopecks), style = TratyTheme.typography.bodySmall)
+                    }
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                HousingStatusBadge(
+                    text = utilityPaymentLabel(details),
+                    tone = if (paid) HousingBadgeTone.POSITIVE else HousingBadgeTone.NEUTRAL,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (paid) {
+                    TratyTextButton(onClick = onUnlink, enabled = ready) { Text("Отвязать") }
+                } else if (details.totalKopecks > 0L) {
+                    TratyTextButton(onClick = onPay, enabled = ready) { Text("Оплатить") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UtilityPendingTemplateCard(
+    entry: UtilityMonthlyEntry.PendingTemplate,
+    ready: Boolean,
+    onFill: () -> Unit,
+    onEditTemplate: () -> Unit,
+    onRemoveTemplate: () -> Unit,
+) {
+    TratyTonalCard(Modifier.fillMaxWidth(), onClick = if (ready) onFill else null) {
+        Row(
+            Modifier.fillMaxWidth().padding(TratyTheme.spacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TratyTheme.spacing.xxs)) {
+                Text(entry.template.name, style = TratyTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                entry.template.note?.takeIf { it.isNotBlank() }?.let {
+                    Text(it, style = TratyTheme.typography.bodySmall, color = TratyTheme.colors.onSurfaceVariant)
+                }
+                val hint = entry.lastAmountKopecks?.takeIf { it > 0L }?.let {
+                    "Прошлый месяц: ${formatRub(it)}"
+                } ?: "Не введено в этом месяце"
+                Text(hint, style = TratyTheme.typography.labelMedium, color = TratyTheme.colors.onSurfaceVariant)
+            }
+            TratyIconButton(
+                icon = Icons.Filled.Add,
+                contentDescription = "Внести сумму для ${entry.template.name}",
+                onClick = onFill,
+                enabled = ready,
+                tint = TratyTheme.colors.primary,
+                containerColor = TratyTheme.colors.primaryContainer,
+            )
+            HousingMenu(
+                description = "Действия с форматом ${entry.template.name}",
+                onEdit = onEditTemplate,
+                onDelete = onRemoveTemplate,
+            )
+        }
+    }
+}

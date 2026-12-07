@@ -108,6 +108,8 @@ object FullBackupWriter {
                 BackupPurchaseContribution(goal, expense)
             }.sortedBy { it.expense },
             housing = ApartmentBackupCodec.portable(s.housing),
+            utilityBills = portableUtilityBills(s, expenseKey),
+            utilityTemplates = portableUtilityTemplates(s),
             settings = settings,
         )
     }

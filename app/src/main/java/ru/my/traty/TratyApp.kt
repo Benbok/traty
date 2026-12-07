@@ -120,6 +120,7 @@ class AppContainer(
     val settings = SettingsRepository(context)
     val apartments = ru.my.traty.data.apartments.ApartmentRepository(db)
     val categories = CategoryRepository(db)
+    val utilityBills = ru.my.traty.data.apartments.UtilityBillRepository(db, categories)
     val purchaseGoals = ru.my.traty.data.purchases.PurchaseGoalRepository(db, categories)
     val financialReports = ru.my.traty.data.reporting.FinancialReportRepository(db)
     val reconciliations = ReconciliationRepository(db, categories)

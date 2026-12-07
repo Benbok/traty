@@ -55,7 +55,6 @@ fun SettingsScreen(
     onOpenOnboarding: () -> Unit = {},
     onOpenHelp: () -> Unit = {},
     onOpenFeedback: () -> Unit = {},
-    onOpenApartments: () -> Unit = {},
 ) {
     val saved by vm.settings.collectAsStateWithLifecycle()
 
@@ -77,7 +76,7 @@ fun SettingsScreen(
                 ),
             verticalArrangement = Arrangement.spacedBy(TratyTheme.spacing.md),
         ) {
-        DataSettingsCard(onOpenApartments, onOpenCategories, onOpenRules)
+        DataSettingsCard(onOpenCategories, onOpenRules)
 
         OnboardingSettingsCard(onOpenHelp = onOpenHelp, onOpen = onOpenOnboarding)
 

@@ -34,6 +34,7 @@ import ru.my.traty.ui.MainViewModel
 import ru.my.traty.ui.rememberKeyboardOpen
 import ru.my.traty.ui.capture.RecordState
 import ru.my.traty.ui.designsystem.theme.TratyTheme
+import ru.my.traty.ui.apartments.ApartmentsHomeCard
 import ru.my.traty.ui.budget.PlanSummaryCard
 import ru.my.traty.ui.weekly.WeeklyTasksHomeCard
 import ru.my.traty.ui.income.IncomeViewModel
@@ -71,6 +72,7 @@ fun HomeScreen(
     onOpenPurchases: () -> Unit = {},
     revealPurchaseGoals: Boolean = false,
     onPurchaseGoalsRevealed: () -> Unit = {},
+    onOpenApartments: () -> Unit = {},
 ) {
     // Сколько товаров в покупках: в строке ленты «5 товаров» вместо длинного списка в заметке
     val itemCounts by itemsVm.counts.collectAsStateWithLifecycle()
@@ -235,6 +237,7 @@ fun HomeScreen(
             onPickDate = { showDatePicker = true },
             onClearDate = vm::clearSelectedDate,
             onCreatePurchase = { openPurchaseForm(PurchaseForm.Create) },
+            onOpenApartments = onOpenApartments,
         )
 
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState) {
@@ -302,6 +305,12 @@ fun HomeScreen(
                 item(key = "weekly", contentType = "weekly") {
                     WeeklyTasksHomeCard(
                         onOpen = onOpenWeekly,
+                        modifier = Modifier.padding(horizontal = TratyTheme.spacing.lg, vertical = TratyTheme.spacing.xs),
+                    )
+                }
+                item(key = "apartments", contentType = "apartments") {
+                    ApartmentsHomeCard(
+                        onOpen = onOpenApartments,
                         modifier = Modifier.padding(horizontal = TratyTheme.spacing.lg, vertical = TratyTheme.spacing.xs),
                     )
                 }

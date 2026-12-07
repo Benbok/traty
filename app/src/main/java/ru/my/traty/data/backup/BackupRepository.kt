@@ -36,6 +36,8 @@ class BackupRepository(private val db: AppDatabase) {
             pendingPhrases = pending.sortedBy { it.createdAt },
             purchaseGoals = purchases.getAllGoals(),
             purchaseContributions = purchases.getAllContributions(),
+            utilityBills = db.utilityBills().getAll(),
+            utilityTemplates = db.utilityBills().getAllTemplates(),
         )
     }
 
@@ -61,6 +63,12 @@ class BackupRepository(private val db: AppDatabase) {
         s.categories.forEach { db.categories().insert(it) }
         s.subcategories.forEach { db.categories().insertSub(it) }
         if (s.expenses.isNotEmpty()) db.expenses().insertAll(s.expenses)
+        val utility = db.utilityBills()
+        if (s.utilityTemplates.isNotEmpty()) utility.insertTemplates(s.utilityTemplates)
+        s.utilityBills.forEach {
+            utility.insert(it.bill)
+            utility.insertRows(it.rows)
+        }
         if (s.expenseItems.isNotEmpty()) db.expenseItems().insertAll(s.expenseItems)
         if (s.purchaseGoals.isNotEmpty()) purchases.insertGoals(s.purchaseGoals)
         if (s.purchaseContributions.isNotEmpty()) purchases.insertContributions(s.purchaseContributions)
@@ -80,7 +88,7 @@ class BackupRepository(private val db: AppDatabase) {
 
     private companion object {
         val CLEAR_ORDER = listOf(
-            "submission_readings", "reading_submissions", "meter_readings", "meter_registers", "meters", "apartments",
+            "utility_charges", "utility_bills", "utility_templates", "submission_readings", "reading_submissions", "meter_readings", "meter_registers", "meters", "apartments",
             "debt_payments", "expense_items", "budgets", "templates", "rules", "recurring",
             "reconciliations", "pending_phrases", "weekly_tasks", "month_budgets", "debts",
             "expenses", "incomes", "subcategories", "categories",

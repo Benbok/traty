@@ -43,6 +43,8 @@ data class FullBackup(
     @SerialName("pending_phrases") val pendingPhrases: List<BackupPendingPhrase> = emptyList(),
     val housing: ru.my.traty.data.apartments.ApartmentSnapshot = ru.my.traty.data.apartments.ApartmentSnapshot(),
     val settings: PortableSettings = PortableSettings(),
+    @SerialName("utility_bills") val utilityBills: List<BackupUtilityBill> = emptyList(),
+    @SerialName("utility_templates") val utilityTemplates: List<BackupUtilityTemplate> = emptyList(),
     @SerialName("purchase_goals") val purchaseGoals: List<BackupPurchaseGoal> = emptyList(),
     @SerialName("purchase_contributions") val purchaseContributions: List<BackupPurchaseContribution> = emptyList(),
 )
@@ -221,6 +223,8 @@ fun FullBackup.summary(): List<Pair<String, Int>> = listOf(
     "Квартиры" to housing.apartments.size,
     "Счётчики" to housing.meters.size,
     "Показания" to housing.readings.size,
+    "Коммунальные квитанции" to utilityBills.size,
+    "Форматы начислений" to utilityTemplates.size,
     "Категории" to categories.size,
     "Подкатегории" to subcategories.size,
     "Траты" to expenses.size,
@@ -240,7 +244,7 @@ fun FullBackup.summary(): List<Pair<String, Int>> = listOf(
 /** Записей всего, без категорий: для сообщений «сохранено N записей». */
 val FullBackup.recordCount: Int
     get() = housing.apartments.size + housing.meters.size + housing.readings.size + expenses.size + incomes.size + reconciliations.size + rules.size + templates.size + recurring.size +
-        budgets.size + monthBudgets.size + weeklyTasks.size + debts.size + purchaseGoals.size + pendingPhrases.size
+        budgets.size + monthBudgets.size + weeklyTasks.size + debts.size + purchaseGoals.size + pendingPhrases.size + utilityBills.size + utilityTemplates.size
 
 /** Копию нельзя прочитать или восстановить. [message] — готовый текст для пользователя. */
 class FullBackupException(message: String) : Exception(message)

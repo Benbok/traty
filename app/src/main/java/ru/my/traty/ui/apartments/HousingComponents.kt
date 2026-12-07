@@ -1,23 +1,143 @@
 package ru.my.traty.ui.apartments
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.filled.Apartment
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import ru.my.traty.ui.designsystem.components.*
-import ru.my.traty.ui.designsystem.components.TratyFloatingActionButton
 import ru.my.traty.ui.designsystem.theme.TratyTheme
+import ru.my.traty.ui.formatMonth
+import java.time.YearMonth
+
+internal enum class HousingBadgeTone { POSITIVE, WARNING, NEUTRAL }
+
+@Composable
+internal fun HousingStatusBadge(
+    text: String,
+    tone: HousingBadgeTone,
+    modifier: Modifier = Modifier,
+) {
+    val (bg, fg) = when (tone) {
+        HousingBadgeTone.POSITIVE -> TratyTheme.colors.primaryContainer to TratyTheme.colors.primary
+        HousingBadgeTone.WARNING -> TratyTheme.colors.expenseContainer to TratyTheme.colors.expense
+        HousingBadgeTone.NEUTRAL -> TratyTheme.colors.surfaceContainer to TratyTheme.colors.onSurfaceVariant
+    }
+    Surface(
+        modifier = modifier,
+        shape = TratyTheme.shapes.small,
+        color = bg,
+    ) {
+        Text(
+            text = text,
+            style = TratyTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            color = fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = TratyTheme.spacing.sm, vertical = TratyTheme.spacing.xs),
+        )
+    }
+}
+
+@Composable
+internal fun HousingMonthBar(
+    month: YearMonth,
+    onMonthChange: (YearMonth) -> Unit,
+    statusText: String? = null,
+    statusTone: HousingBadgeTone = HousingBadgeTone.NEUTRAL,
+    pickerTitle: String = "Выберите месяц",
+) {
+    var picking by rememberSaveable { mutableStateOf(false) }
+    TratyCard(modifier = Modifier.fillMaxWidth(), shape = TratyTheme.shapes.large) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = TratyTheme.spacing.sm, vertical = TratyTheme.spacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            TratyIconButton(
+                icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                contentDescription = "Предыдущий месяц",
+                onClick = { onMonthChange(month.minusMonths(1)) },
+                containerColor = TratyTheme.colors.surfaceContainer,
+                modifier = Modifier.size(TratyTheme.spacing.huge),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(TratyTheme.spacing.xs),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(TratyTheme.shapes.small)
+                        .clickable { picking = true }
+                        .padding(horizontal = TratyTheme.spacing.sm, vertical = TratyTheme.spacing.xxs),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CalendarMonth,
+                        contentDescription = null,
+                        tint = TratyTheme.colors.primary,
+                        modifier = Modifier.size(TratyTheme.spacing.lg),
+                    )
+                    Spacer(Modifier.width(TratyTheme.spacing.xs))
+                    Text(
+                        text = formatMonth(month),
+                        style = TratyTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TratyTheme.colors.onSurface,
+                    )
+                    Icon(
+                        imageVector = Icons.Filled.ArrowDropDown,
+                        contentDescription = null,
+                        tint = TratyTheme.colors.onSurfaceVariant,
+                    )
+                }
+                if (!statusText.isNullOrBlank()) {
+                    HousingStatusBadge(statusText, statusTone)
+                }
+            }
+            TratyIconButton(
+                icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = "Следующий месяц",
+                onClick = { onMonthChange(month.plusMonths(1)) },
+                containerColor = TratyTheme.colors.surfaceContainer,
+                modifier = Modifier.size(TratyTheme.spacing.huge),
+            )
+        }
+    }
+    if (picking) {
+        SubmissionMonthPicker(
+            initial = month,
+            onPick = { onMonthChange(it); picking = false },
+            onDismiss = { picking = false },
+            title = pickerTitle,
+        )
+    }
+}
 
 @Composable
 internal fun HousingPage(
@@ -28,12 +148,15 @@ internal fun HousingPage(
     onAdd: (() -> Unit)? = null,
     addDescription: String = "Добавить",
     actions: @Composable RowScope.() -> Unit = {},
+    snackbarHost: @Composable () -> Unit = {},
+    bottomBar: @Composable () -> Unit = {},
     content: LazyListScope.() -> Unit,
 ) {
     // Экраны уже находятся внутри TratyRoot, который обрабатывает системные отступы.
     Scaffold(
         containerColor = TratyTheme.colors.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = snackbarHost,
         topBar = {
             TratyHeaderCard(
                 title = title,
@@ -43,6 +166,7 @@ internal fun HousingPage(
                 actions = actions,
             )
         },
+        bottomBar = bottomBar,
         floatingActionButton = {
             if (onAdd != null) TratyFloatingActionButton(
                 onClick = onAdd,
@@ -64,7 +188,7 @@ internal fun HousingPage(
             verticalArrangement = Arrangement.spacedBy(TratyTheme.spacing.sm),
         ) {
             if (message != null) item {
-                TratyTonalCard {
+                TratyTonalCard(backgroundColor = TratyTheme.colors.expenseContainer) {
                     Text(
                         message,
                         modifier = Modifier.padding(TratyTheme.spacing.md),

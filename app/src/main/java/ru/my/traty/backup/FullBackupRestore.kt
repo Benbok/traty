@@ -67,6 +67,8 @@ object FullBackupRestore {
         val housing = ApartmentBackupCodec.checked(b.housing)
         return DbSnapshot(
             housing = housing,
+            utilityBills = restoreUtilityBills(b, expenseId),
+            utilityTemplates = restoreUtilityTemplates(b),
             categories = cats,
             subcategories = subs,
             expenses = b.expenses.map { e ->

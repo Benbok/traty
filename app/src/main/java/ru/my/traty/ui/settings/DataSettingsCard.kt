@@ -3,7 +3,6 @@ package ru.my.traty.ui.settings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Apartment
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.automirrored.filled.Rule
@@ -20,7 +19,6 @@ import ru.my.traty.ui.designsystem.theme.TratyTheme
 
 @Composable
 internal fun DataSettingsCard(
-    onOpenApartments: () -> Unit,
     onOpenCategories: () -> Unit,
     onOpenRules: () -> Unit,
 ) {
@@ -33,8 +31,6 @@ internal fun DataSettingsCard(
         )
         TratyCard(Modifier.fillMaxWidth()) {
             Column {
-                DataSettingsRow(Icons.Filled.Apartment, "Квартиры", "Счётчики, показания и потребление", onOpenApartments)
-                TratyRowDivider()
                 DataSettingsRow(Icons.Filled.Category, "Категории", "Категории и подкатегории трат", onOpenCategories)
                 TratyRowDivider()
                 DataSettingsRow(Icons.AutoMirrored.Filled.Rule, "Правила", "Автоматическая категоризация трат", onOpenRules)
