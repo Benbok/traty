@@ -1,8 +1,11 @@
 package ru.my.traty.ui
 
+import android.os.Looper
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -19,6 +22,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import ru.my.traty.TestTratyApp
 import ru.my.traty.TratyApp
@@ -53,7 +57,10 @@ class MainViewModelEntryTest {
 
     @After
     fun tearDown() {
+        vm.viewModelScope.cancel()
+        shadowOf(Looper.getMainLooper()).idle()
         TestTratyApp.llm = null
+        app.container.db.close()
         Dispatchers.resetMain()
     }
 
