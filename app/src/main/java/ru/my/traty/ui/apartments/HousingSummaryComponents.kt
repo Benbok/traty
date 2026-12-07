@@ -7,6 +7,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ru.my.traty.R
@@ -21,6 +22,8 @@ import java.util.Locale
 
 internal fun registerTitle(code: String) = if (code == "TOTAL") "Общее показание" else "Тариф $code"
 
+internal data class HousingMenuAction(val title: String, val icon: ImageVector, val onClick: () -> Unit)
+
 @Composable
 internal fun HousingMenu(
     description: String,
@@ -28,6 +31,7 @@ internal fun HousingMenu(
     onDelete: (() -> Unit)? = null,
     archived: Boolean = false,
     onArchive: (() -> Unit)? = null,
+    additionalActions: List<HousingMenuAction> = emptyList(),
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box {
@@ -38,6 +42,13 @@ internal fun HousingMenu(
                 leadingIcon = { Icon(Icons.Filled.Edit, null) },
                 onClick = { expanded = false; onEdit() },
             )
+            additionalActions.forEach { action ->
+                TratyDropdownMenuItem(
+                    text = { Text(action.title) },
+                    leadingIcon = { Icon(action.icon, null) },
+                    onClick = { expanded = false; action.onClick() },
+                )
+            }
             if (onArchive != null) TratyDropdownMenuItem(
                 text = { Text(if (archived) "Вернуть из архива" else "В архив") },
                 leadingIcon = { Icon(if (archived) Icons.Filled.Unarchive else Icons.Filled.Archive, null) },
@@ -160,6 +171,21 @@ internal fun MeterSummaryCard(
     submission: UtilityMeterReading?,
     month: YearMonth,
     onOpen: () -> Unit,
+    showResourceIcon: Boolean = true,
+    actions: @Composable () -> Unit,
+) {
+    TratyCard(Modifier.fillMaxWidth(), onClick = onOpen) {
+        MeterSummaryBody(value, snapshot, submission, month, showResourceIcon, actions)
+    }
+}
+
+@Composable
+internal fun MeterSummaryBody(
+    value: Meter,
+    snapshot: ApartmentSnapshot,
+    submission: UtilityMeterReading?,
+    month: YearMonth,
+    showResourceIcon: Boolean = true,
     actions: @Composable () -> Unit,
 ) {
     val resource = ResourceType.valueOf(value.resource)
@@ -168,58 +194,58 @@ internal fun MeterSummaryCard(
     }
     val monthRegisters = monthSummary.registers.filter { it.reading != null }
     val previousRegisters = monthSummary.registers.filter { it.previousReading != null }
-    TratyCard(Modifier.fillMaxWidth(), onClick = onOpen) {
-        Column(Modifier.padding(TratyTheme.spacing.md), verticalArrangement = Arrangement.spacedBy(TratyTheme.spacing.sm)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.padding(TratyTheme.spacing.md), verticalArrangement = Arrangement.spacedBy(TratyTheme.spacing.sm)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (showResourceIcon) {
                 TratyIllustrationBadge(resource.illustration, size = 44.dp)
                 Spacer(Modifier.width(TratyTheme.spacing.sm))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(value.name, style = TratyTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        meterSummarySubtitle(value, resource),
-                        style = TratyTheme.typography.bodySmall,
-                        color = TratyTheme.colors.onSurfaceVariant,
-                    )
-                }
-                actions()
             }
-            if (submission != null) MeterSubmissionStatus(submission)
-            if (monthRegisters.isEmpty()) {
-                HousingHint("За ${formatMonth(month)} показаний нет")
-                previousRegisters.forEach { reg ->
-                    val prev = reg.previousReading ?: return@forEach
-                    val label = if (monthSummary.registers.size > 1) "${registerTitle(reg.code)}: " else "Предыдущее: "
-                    Text(
-                        "$label${ReadingValues.format(prev.valueMilli)} ${resource.unit} · ${HousingDates.format(prev.measuredAt)}",
-                        style = TratyTheme.typography.bodySmall,
-                        color = TratyTheme.colors.onSurfaceVariant,
-                    )
-                }
-            } else {
-                HorizontalDivider(color = TratyTheme.colors.borderSubtle)
-                monthRegisters.forEach { reg ->
-                    val point = reg.reading ?: return@forEach
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(registerTitle(reg.code), style = TratyTheme.typography.labelMedium, color = TratyTheme.colors.onSurfaceVariant)
-                            val dateNote = if (reg.source == MeterMonthSource.SUBMITTED && reg.submittedAt != null) {
-                                "${HousingDates.format(point.measuredAt)} · передано ${HousingDates.format(reg.submittedAt)}"
-                            } else {
-                                HousingDates.format(point.measuredAt)
-                            }
-                            Text(dateNote, style = TratyTheme.typography.bodySmall, color = TratyTheme.colors.onSurfaceVariant)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(value.name, style = TratyTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    meterSummarySubtitle(value, resource),
+                    style = TratyTheme.typography.bodySmall,
+                    color = TratyTheme.colors.onSurfaceVariant,
+                )
+            }
+            actions()
+        }
+        if (submission != null) MeterSubmissionStatus(submission)
+        if (monthRegisters.isEmpty()) {
+            HousingHint("За ${formatMonth(month)} показаний нет")
+            previousRegisters.forEach { reg ->
+                val prev = reg.previousReading ?: return@forEach
+                val label = if (monthSummary.registers.size > 1) "${registerTitle(reg.code)}: " else "Предыдущее: "
+                Text(
+                    "$label${ReadingValues.format(prev.valueMilli)} ${resource.unit} · ${HousingDates.format(prev.measuredAt)}",
+                    style = TratyTheme.typography.bodySmall,
+                    color = TratyTheme.colors.onSurfaceVariant,
+                )
+            }
+        } else {
+            HorizontalDivider(color = TratyTheme.colors.borderSubtle)
+            monthRegisters.forEach { reg ->
+                val point = reg.reading ?: return@forEach
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(registerTitle(reg.code), style = TratyTheme.typography.labelMedium, color = TratyTheme.colors.onSurfaceVariant)
+                        val dateNote = if (reg.source == MeterMonthSource.SUBMITTED && reg.submittedAt != null) {
+                            "${HousingDates.format(point.measuredAt)} · передано ${HousingDates.format(reg.submittedAt)}"
+                        } else {
+                            HousingDates.format(point.measuredAt)
                         }
-                        HousingValue(ReadingValues.format(point.valueMilli), resource.unit, modifier = Modifier.weight(1f))
+                        Text(dateNote, style = TratyTheme.typography.bodySmall, color = TratyTheme.colors.onSurfaceVariant)
                     }
+                    HousingValue(ReadingValues.format(point.valueMilli), resource.unit, modifier = Modifier.weight(1f))
                 }
-                monthSummary.consumption?.let { c ->
-                    val prefix = if (c.estimated) "~" else ""
-                    Text(
-                        "Расход за ${formatMonth(month)}: $prefix${ReadingValues.format(c.milli)} ${resource.unit}",
-                        style = TratyTheme.typography.labelMedium,
-                        color = TratyTheme.colors.primary,
-                    )
-                }
+            }
+            monthSummary.consumption?.let { c ->
+                val prefix = if (c.estimated) "~" else ""
+                Text(
+                    "Расход за ${formatMonth(month)}: $prefix${ReadingValues.format(c.milli)} ${resource.unit}",
+                    style = TratyTheme.typography.labelMedium,
+                    color = TratyTheme.colors.primary,
+                )
             }
         }
     }

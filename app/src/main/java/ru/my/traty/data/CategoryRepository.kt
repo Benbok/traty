@@ -9,8 +9,10 @@ class CategoryException(message: String) : Exception(message)
 data class ResolvedIds(val categoryId: Long, val subcategoryId: Long?, val createdSubcategory: String? = null)
 
 /** trim, схлопнуть пробелы, не длиннее 40 символов, первая буква заглавная. */
-fun normalizeName(raw: String): String =
-    raw.trim().replace(Regex("""\s+"""), " ").take(40).trim().replaceFirstChar { it.uppercaseChar() }
+fun normalizeName(raw: String): String = normalizeName(raw, 40)
+
+internal fun normalizeName(raw: String, maxLength: Int): String =
+    raw.trim().replace(Regex("""\s+"""), " ").take(maxLength).trim().replaceFirstChar { it.uppercaseChar() }
 
 /** Сравнение без учёта регистра — в Kotlin: COLLATE NOCASE в SQLite не понимает кириллицу. */
 internal fun sameName(a: String, b: String): Boolean = normalizeName(a).lowercase() == normalizeName(b).lowercase()

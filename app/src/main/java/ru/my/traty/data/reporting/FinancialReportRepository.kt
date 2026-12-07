@@ -34,8 +34,8 @@ class FinancialReportRepository(private val db: AppDatabase) {
 }
 
 internal data class CancelledPurchaseTransfers(
-    private val expenseIds: Set<Long> = emptySet(),
-    private val incomeIds: Set<Long> = emptySet(),
+    val expenseIds: Set<Long> = emptySet(),
+    val incomeIds: Set<Long> = emptySet(),
 ) {
     fun expenseTotal(rows: List<ExpenseWithCategory>): Long =
         rows.sumOf { if (it.expense.id in expenseIds) 0L else it.expense.amountKopecks }

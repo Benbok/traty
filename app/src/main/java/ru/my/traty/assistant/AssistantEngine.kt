@@ -4,7 +4,6 @@ import ru.my.traty.data.CategoryWithSubs
 import ru.my.traty.data.ExpenseSource
 import ru.my.traty.data.ExpenseWithCategory
 import ru.my.traty.data.Income
-import ru.my.traty.data.PeriodComparison
 import ru.my.traty.data.Recurring
 import ru.my.traty.data.items.ExpenseItem
 import ru.my.traty.data.RecurringState
@@ -18,10 +17,11 @@ import ru.my.traty.data.budget.PlanSpend
 import ru.my.traty.data.budget.PlanStatus
 import ru.my.traty.data.period.BillingPeriod
 import ru.my.traty.data.period.SpendingPaces
+import ru.my.traty.data.purchases.PurchaseGoalStatus
 import ru.my.traty.data.recurring.RecurringSummary
 import ru.my.traty.data.recurring.nextDate
 import ru.my.traty.data.recurring.period
-import ru.my.traty.data.recurring.yearlyKopecks
+import ru.my.traty.data.weekly.WeeklyTask
 import ru.my.traty.ui.formatRub
 import java.time.LocalDate
 import java.time.ZoneId
@@ -53,6 +53,11 @@ class AssistantContext(
      * тогда суммируются только прайсы совпавших позиций, а не вся сумма покупки.
      */
     val expenseItems: Map<Long, List<ExpenseItem>> = emptyMap(),
+    /** Траты и возвраты отменённых накоплений, исключаемые по правилам финансовых отчётов. */
+    val cancelledExpenseIds: Set<Long> = emptySet(),
+    val cancelledIncomeIds: Set<Long> = emptySet(),
+    val weeklyTasks: List<WeeklyTask> = emptyList(),
+    val purchaseGoals: List<PurchaseGoalStatus> = emptyList(),
 )
 
 /** План одной категории (подкатегории) с прогрессом. */
@@ -87,8 +92,10 @@ data class SubscriptionChange(
     val newAmountKopecks: Long? = null,
     /** Новая дата следующего списания для EDIT; null — не меняется. */
     val newNextDay: LocalDate? = null,
+    val oldNextDay: LocalDate? = null,
     /** Что произойдёт, одной строкой: показывается под названием. */
     val summary: String,
+    val expectedResult: String = "",
 )
 
 /** Считает ответ на [AssistantQuery] по данным на телефоне. Чистая логика без Android. */
@@ -104,8 +111,9 @@ object AssistantEngine {
 
     fun run(q: AssistantQuery, ctx: AssistantContext): AssistantData {
         if (q.intent == Intents.UNKNOWN) return AssistantData(facts = "", direct = NOT_UNDERSTOOD)
-        val spending = ctx.expenses.filter { it.expense.source != ExpenseSource.RECONCILE }
-        subscriptionAction(q.intent)?.let { return changeSubscription(q, ctx, it) }
+        val spending = ctx.expenses.filter { it.expense.source != ExpenseSource.RECONCILE && it.expense.id !in ctx.cancelledExpenseIds }
+        AssistantSubscriptions.action(q.intent)?.let { return AssistantSubscriptions.propose(q, ctx, it) }
+        if (q.intent == Intents.RESCHEDULE_PURCHASE) return AssistantPurchaseGoals.propose(q, ctx)
         if (q.intent == Intents.DEBTS) return AssistantDebts.answer(q, ctx)
         AssistantDebtChanges.action(q.intent)?.let { return AssistantDebtChanges.propose(q, ctx, it) }
         AssistantExpenseChanges.action(q.intent)?.let { return AssistantExpenseChanges.propose(q, ctx, it) }
@@ -212,43 +220,11 @@ object AssistantEngine {
                 AssistantData(facts, b?.let { formatRub(it.kopecks) }, b?.let { "на счёте, по сверке ${date(it.reconciledOn)}" })
             }
 
-            Intents.ADVICE -> {
-                val previous = period.previous(ctx.startDay)
-                val (wFrom, wTo) = PeriodComparison.comparableWindow(period, previous, ctx.today)
-                val cur = spending.filter { day(it.expense.timestamp, ctx.zone).let { d -> d in period && !d.isAfter(ctx.today) } }
-                val prev = spending.filter { day(it.expense.timestamp, ctx.zone).let { d -> !d.isBefore(wFrom) && !d.isAfter(wTo) } }
-                val sum = cur.sumOf { it.expense.amountKopecks }
-                val subs = RecurringSummary.totals(ctx.recurring)
-                val facts = buildString {
-                    append(header(ctx))
-                    appendLine("Текущий период: ${span(period.startDate, ctx.today)}, потрачено ${formatRub(sum)}.")
-                    val firstDay = spending.minOfOrNull { day(it.expense.timestamp, ctx.zone) }
-                    if (firstDay != null && firstDay.isAfter(wFrom)) {
-                        appendLine("Записи начинаются с ${date(firstDay)}, прошлого периода для сравнения ещё нет — сравнение не приводи.")
-                    } else {
-                        appendLine("За тот же срок прошлого периода (${span(wFrom, wTo)}): ${formatRub(prev.sumOf { it.expense.amountKopecks })}.")
-                    }
-                    appendLine("Категории сейчас:")
-                    byCategory(cur).take(8).forEach { (name, s) -> appendLine("- $name: ${formatRub(s)} (${share(s, sum)})") }
-                    val changes = PeriodComparison.changes(totals(cur), totals(prev)).filter { it.diff > 0 }.take(3)
-                    if (changes.isNotEmpty()) {
-                        appendLine("Выросло сильнее всего:")
-                        changes.forEach { c -> appendLine("- ${c.name}: ${signed(c.diff)}") }
-                    }
-                    if (subs.count > 0) {
-                        appendLine("Подписки: ${subs.count} шт., ${formatRub(subs.monthlyKopecks)} в месяц, ${formatRub(subs.yearlyKopecks)} в год.")
-                        ctx.recurring.filter { it.state == RecurringState.ACTIVE }
-                            .sortedByDescending { it.period().monthlyKopecks(it.amountKopecks) }.take(3)
-                            .forEach { r -> appendLine("- ${r.title}: ${formatRub(r.period().monthlyKopecks(r.amountKopecks))} в месяц, отмена сэкономит ${formatRub(r.yearlyKopecks)} в год") }
-                    }
-                    val troubled = plans(ctx, spending, period).filter { it.progress.status == PlanStatus.OVER || it.progress.status == PlanStatus.AT_RISK }
-                    if (troubled.isNotEmpty()) {
-                        appendLine("План трат под угрозой:")
-                        troubled.forEach { appendLine("- ${planLine(it)}") }
-                    }
-                }
-                AssistantData(facts, caption = "текущий период · ${span(period.startDate, ctx.today)}")
-            }
+            Intents.ADVICE -> AssistantAdvice.run(ctx, spending, period, plans(ctx, spending, period).map { planLine(it) to (it.progress.status == PlanStatus.OVER || it.progress.status == PlanStatus.AT_RISK) })
+
+            Intents.WEEKLY_TASK -> AssistantWeeklyTasks.propose(q, ctx)
+
+            Intents.WEEKLY_RESULT -> AssistantWeeklyTasks.result(q, ctx)
 
             else -> AssistantData(facts = "", direct = NOT_UNDERSTOOD)
         }
@@ -491,96 +467,6 @@ object AssistantEngine {
             PlanProposal(key.categoryId, key.subcategoryId, title, emoji, 0, byKey.getValue(key).amountKopecks, basis = "убрать из плана", remove = true)
         }
         return AssistantData(facts, planProposals = proposals, planMonth = month)
-    }
-
-    private fun subscriptionAction(intent: String): SubAction? = when (intent) {
-        Intents.CANCEL_SUB -> SubAction.CANCEL
-        Intents.PAUSE_SUB -> SubAction.PAUSE
-        Intents.RESUME_SUB -> SubAction.RESUME
-        Intents.EDIT_SUB -> SubAction.EDIT
-        else -> null
-    }
-
-    /**
-     * Отмена, пауза, возобновление и правка подписки. Подписка ищется по названию (из place или categories).
-     * Если подходит больше одной — ничего не предлагаем и просим уточнить: отменять «на всякий случай» нельзя.
-     */
-    private fun changeSubscription(q: AssistantQuery, ctx: AssistantContext, action: SubAction): AssistantData {
-        val visible = ctx.recurring.filter { it.state != RecurringState.DISMISSED }
-        val pool = when (action) {
-            SubAction.CANCEL, SubAction.EDIT -> visible
-            SubAction.PAUSE -> visible.filter { it.state == RecurringState.ACTIVE }
-            SubAction.RESUME -> visible.filter { it.state == RecurringState.PAUSED }
-        }
-        val name = (q.place ?: q.categories.firstOrNull())?.trim()?.lowercase(RU)?.takeIf { it.isNotEmpty() }
-        val list = pool.joinToString(", ") { it.title }
-        val verb = when (action) { SubAction.CANCEL -> "отменить"; SubAction.PAUSE -> "поставить на паузу"; SubAction.RESUME -> "возобновить"; SubAction.EDIT -> "изменить" }
-        fun reply(text: String) = AssistantData(header(ctx) + text)
-        if (pool.isEmpty()) return reply(
-            if (visible.isEmpty()) "Подписок и регулярных платежей в приложении нет."
-            else "Подписок, которые можно $verb, нет."
-        )
-        if (name == null) return reply("Не понял, какую подписку $verb. Сейчас есть: $list. Попроси назвать подписку.")
-        val matches = pool.filter { r -> subMatches(r, name) }
-        val exact = matches.filter { it.title.lowercase(RU) == name }
-        val chosen = when {
-            exact.size == 1 -> exact.first()
-            matches.size == 1 -> matches.first()
-            matches.isEmpty() -> return reply("Подписки «$name» среди возможных нет. Есть: $list.")
-            else -> return reply("Под «$name» подходит несколько подписок: ${matches.joinToString(", ") { it.title }}. Ничего не предлагаю, пока пользователь не уточнит, какую именно.")
-        }
-        val amountText = (if (chosen.amountVaries) "около " else "") + formatRub(chosen.amountKopecks)
-        val line = "«${chosen.title}», $amountText, ${chosen.period().label()}, следующее списание ${date(chosen.nextDate())}"
-        val change: SubscriptionChange
-        val facts = buildString {
-            append(header(ctx))
-            when (action) {
-                SubAction.CANCEL -> {
-                    appendLine("Предлагается отменить подписку $line.")
-                    appendLine("Что сделает приложение: уберёт платёж из «Подписок», перестанет напоминать о списании и учитывать его в итогах. Экономия за год: ${formatRub(chosen.yearlyKopecks)}.")
-                    appendLine("Важно: приложение не отключает подписку в самом сервисе. Отписаться там нужно самому, иначе деньги продолжат списываться.")
-                    change = SubscriptionChange(chosen.id, chosen.title, action, chosen.amountKopecks, summary = "убрать из подписок · экономия ${formatRub(chosen.yearlyKopecks)} в год")
-                }
-                SubAction.PAUSE -> {
-                    appendLine("Предлагается поставить на паузу подписку $line.")
-                    appendLine("На паузе приложение не напоминает о списании и не учитывает платёж в итогах; вернуть можно в любой момент.")
-                    appendLine("Сам сервис приложение не останавливает.")
-                    change = SubscriptionChange(chosen.id, chosen.title, action, chosen.amountKopecks, summary = "пауза: без напоминаний и учёта")
-                }
-                SubAction.RESUME -> {
-                    appendLine("Предлагается снова включить подписку $line.")
-                    change = SubscriptionChange(chosen.id, chosen.title, action, chosen.amountKopecks, summary = "снова учитывать и напоминать")
-                }
-                SubAction.EDIT -> {
-                    val newAmount = ((q.amount ?: 0.0) * 100).roundToLong().takeIf { it > 0 }
-                    val newDay = runCatching { q.from?.let(LocalDate::parse) }.getOrNull()?.takeIf { !it.isBefore(ctx.today) }
-                    if (newAmount == null && newDay == null) {
-                        appendLine("Подписка $line найдена, но не понятно, что в ней менять. Приложение умеет менять сумму и дату следующего списания. Попроси уточнить.")
-                        return AssistantData(toString())
-                    }
-                    val parts = listOfNotNull(
-                        newAmount?.let { "сумма ${formatRub(chosen.amountKopecks)} → ${formatRub(it)}" },
-                        newDay?.let { "следующее списание ${date(chosen.nextDate())} → ${date(it)}" },
-                    )
-                    appendLine("Предлагается изменить подписку «${chosen.title}»: ${parts.joinToString("; ")}.")
-                    change = SubscriptionChange(chosen.id, chosen.title, action, chosen.amountKopecks, newAmount, newDay, summary = parts.joinToString("; "))
-                }
-            }
-            appendLine("Пока ничего не изменено: пользователь подтверждает кнопкой под ответом.")
-        }
-        val headline = when (action) {
-            SubAction.CANCEL -> formatRub(chosen.yearlyKopecks) to "экономия в год"
-            SubAction.EDIT -> change.newAmountKopecks?.let { formatRub(it) to "новая сумма «${chosen.title}»" }
-            else -> null
-        }
-        return AssistantData(facts, headline?.first, headline?.second, subscriptionChanges = listOf(change))
-    }
-
-    private fun subMatches(r: Recurring, name: String): Boolean {
-        val title = r.title.lowercase(RU)
-        val place = r.place?.lowercase(RU).orEmpty()
-        return title.contains(name) || (name.length >= 3 && name.contains(title)) ||
-            (place.isNotEmpty() && (place.contains(name) || (name.length >= 3 && name.contains(place))))
     }
 
     /**

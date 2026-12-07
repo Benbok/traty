@@ -102,6 +102,9 @@ class UtilityBillRepository(private val db: AppDatabase, private val categories:
                 ?: templates.firstOrNull { sameName(it.name, service.name) }
             val resolvedName = template?.name ?: targetName
             val resolvedNote = service.note?.trim()?.ifBlank { null } ?: template?.note
+            require(existingBills.none { sameName(it.bill.title, resolvedName) && it.hasChargeDetails }) {
+                "У начисления «$resolvedName» есть детализация. Измените его вручную."
+            }
             val matchingBill = existingBills.firstOrNull {
                 it.bill.expenseId == null && it.charges.size <= 1 && sameName(it.bill.title, resolvedName)
             }

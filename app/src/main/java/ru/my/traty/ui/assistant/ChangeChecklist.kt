@@ -20,14 +20,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextDecoration
 import ru.my.traty.ui.designsystem.components.AmountSize
 import ru.my.traty.ui.designsystem.components.TratyAmountText
 import ru.my.traty.ui.designsystem.components.TratyButton
 import ru.my.traty.ui.designsystem.components.TratyTextButton
 import ru.my.traty.ui.designsystem.theme.TratyTheme
+import ru.my.traty.ui.formatRub
 
-/** Строка предложенного изменения: название, что произойдёт и сумма справа. */
-internal data class ChangeRow(val title: String, val summary: String, val amountKopecks: Long?, val preselected: Boolean = true)
+/** Строка предложенного изменения: объект, параметры, ожидаемый результат и сумма справа. */
+internal data class ChangeRow(
+    val title: String,
+    val summary: String,
+    val amountKopecks: Long?,
+    val preselected: Boolean = true,
+    val expectedResult: String? = null,
+    val strikeAmount: Boolean = false,
+)
 
 /** Подписи кнопки и итога для [ChangeChecklist]. */
 internal data class ChangeTexts(
@@ -55,8 +64,9 @@ internal fun ChangeChecklist(
     /** Изменения уже возвращены кнопкой «Вернуть». */
     undone: Boolean = false,
     onUndo: (() -> Unit)? = null,
+    applying: Boolean = false,
 ) {
-    var selected by remember(key) { mutableStateOf(rows.indices.filter { rows[it].preselected }) }
+    var selected by remember(key, rows) { mutableStateOf(rows.indices.filter { rows[it].preselected }) }
     Column(
         Modifier
             .fillMaxWidth()
@@ -64,14 +74,14 @@ internal fun ChangeChecklist(
             .padding(vertical = TratyTheme.spacing.xs),
     ) {
         rows.forEachIndexed { i, row ->
-            ChangeRowItem(row, checked = i in selected, enabled = applied == null) { on ->
+            ChangeRowItem(row, checked = i in selected, enabled = applied == null && !applying) { on ->
                 selected = if (on) selected + i else selected - i
             }
         }
     }
     Spacer(Modifier.height(TratyTheme.spacing.xs))
     if (applied == null) {
-        TratyButton(onClick = { onApply(selected.sorted()) }, enabled = selected.isNotEmpty()) {
+        TratyButton(onClick = { onApply(selected.sorted()) }, enabled = selected.isNotEmpty() && !applying) {
             Text(if (rows.size == 1) texts.apply else "${texts.apply} (${selected.size})")
         }
     } else if (undone) {
@@ -86,7 +96,7 @@ internal fun ChangeChecklist(
                 TratyTextButton(onClick = onOpen) { Text(texts.open, style = TratyTheme.typography.labelMedium) }
             }
         }
-        texts.afterNote?.let {
+        texts.afterNote?.takeIf { it.isNotBlank() }?.let {
             Text(it, style = TratyTheme.typography.labelSmall, color = TratyTheme.colors.onSurfaceVariant)
         }
     }
@@ -110,8 +120,24 @@ private fun ChangeRowItem(row: ChangeRow, checked: Boolean, enabled: Boolean, on
         Spacer(Modifier.width(TratyTheme.spacing.sm))
         Column(Modifier.weight(1f)) {
             Text(row.title, style = TratyTheme.typography.bodyMedium, color = TratyTheme.colors.onSurface)
-            Text(row.summary, style = TratyTheme.typography.labelSmall, color = TratyTheme.colors.onSurfaceVariant)
+            if (row.summary.isNotBlank()) {
+                Text(row.summary, style = TratyTheme.typography.labelSmall, color = TratyTheme.colors.onSurfaceVariant)
+            }
+            row.expectedResult?.takeIf { it.isNotBlank() }?.let {
+                Text(it, style = TratyTheme.typography.labelSmall, color = TratyTheme.colors.onSurfaceVariant)
+            }
         }
-        row.amountKopecks?.let { TratyAmountText(amountKopecks = it, size = AmountSize.SMALL) }
+        row.amountKopecks?.let { amount ->
+            if (row.strikeAmount) {
+                Text(
+                    formatRub(amount),
+                    style = TratyTheme.typography.bodyMedium,
+                    color = TratyTheme.colors.onSurfaceVariant,
+                    textDecoration = TextDecoration.LineThrough,
+                )
+            } else {
+                TratyAmountText(amountKopecks = amount, size = AmountSize.SMALL)
+            }
+        }
     }
 }

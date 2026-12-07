@@ -64,23 +64,43 @@ class DailyDigestWorker(context: Context, params: WorkerParameters) : CoroutineW
             return Result.success()
         }
 
+        val appSettings = container.settings.current()
+        val expenses = container.db.expenses().getAllWithCategory()
+        val incomes = container.db.incomes().getAll()
+        val cancelled = container.financialReports.cancelledTransfers().first()
         val summary = DailyDigests.build(
-            expenses = container.db.expenses().getAllWithCategory(),
-            incomes = container.db.incomes().getAll(),
+            expenses = expenses,
+            incomes = incomes,
             today = today,
             zone = zone,
         )
         val goals = container.purchaseGoals.listActive().map {
             DigestGoalReminder(it.goal.title, it.remainingToday(today, zone))
         }
-        val message = digestNotification(summary, goals) ?: return Result.success()
+        val insights = if (summary == null) DigestInsightsResult(emptyList(), emptyList()) else {
+            DigestInsights.build(
+                expenses = expenses,
+                weeklyTasks = container.weeklyTasks.getAll(),
+                today = today,
+                startDay = appSettings.periodStartDay,
+                zone = zone,
+                cancelledExpenseIds = cancelled.expenseIds,
+                dismissedObservations = appSettings.dismissedObservations,
+                seenHints = container.hints.seen(),
+            )
+        }
+        val message = digestNotification(summary, goals, insights.lines) ?: return Result.success()
 
         val current = container.settings.digestSettings.first()
         synchronized(log) {
             if (current.enabled && slot.canSend(
                     Instant.now(), ZoneId.systemDefault(), current.time, today.takeIf { log.wasSent(it) },
                 )
-            ) publish(context, log, slot.date, message)
+            ) {
+                if (publish(context, log, slot.date, message)) {
+                    container.hints.mark(insights.keysToMark)
+                }
+            }
         }
         return Result.success()
     }
@@ -94,7 +114,7 @@ class DailyDigestWorker(context: Context, params: WorkerParameters) : CoroutineW
     }
 }
 
-private fun publish(context: Context, log: SharedPreferences, date: LocalDate, message: DigestNotification) {
+private fun publish(context: Context, log: SharedPreferences, date: LocalDate, message: DigestNotification): Boolean {
     ensureDigestChannel(context)
     val launch = Intent(context, MainActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -111,11 +131,13 @@ private fun publish(context: Context, log: SharedPreferences, date: LocalDate, m
         .setContentIntent(open)
         .setAutoCancel(true)
         .build()
-    try {
+    return try {
         NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
         log.edit().putStringSet(SENT_DATES, log.getStringSet(SENT_DATES, emptySet()).orEmpty() + date.toString()).apply()
+        true
     } catch (_: SecurityException) {
         // Разрешение на уведомления отозвали после проверки.
+        false
     }
 }
 

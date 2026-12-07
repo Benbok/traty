@@ -29,7 +29,12 @@ import ru.my.traty.data.IncomeRepository
 import ru.my.traty.data.LlmProvider
 import ru.my.traty.data.PendingStatus
 import ru.my.traty.data.ReconciliationRepository
+import ru.my.traty.backup.CsvImporter
+import ru.my.traty.backup.CsvParseResult
+import ru.my.traty.backup.FullBackup
 import ru.my.traty.backup.FullBackupImporter
+import ru.my.traty.backup.ImportResult
+import ru.my.traty.backup.RestoreResult
 import ru.my.traty.data.backup.BackupRepository
 import ru.my.traty.data.debt.DebtPaymentRemoval
 import ru.my.traty.data.debt.DebtReminderWork
@@ -37,7 +42,9 @@ import ru.my.traty.data.debt.DebtRepository
 import ru.my.traty.data.items.ExpenseItemRepository
 import ru.my.traty.data.budget.BudgetAlertWatcher
 import ru.my.traty.data.budget.BudgetRepository
+import ru.my.traty.data.budget.PostSaveHintChecker
 import ru.my.traty.data.digest.DailyDigestWork
+import ru.my.traty.data.insights.PrefsHintStore
 import ru.my.traty.data.onboarding.OnboardingRepository
 import ru.my.traty.data.weekly.WeeklyTaskRepository
 import ru.my.traty.data.weekly.WeeklyTaskWork
@@ -123,12 +130,18 @@ class AppContainer(
     val categories = CategoryRepository(db)
     val utilityBills = ru.my.traty.data.apartments.UtilityBillRepository(db, categories)
     val tenantShare = ru.my.traty.data.apartments.TenantSharePreferences(context)
+    val utilityTrend = ru.my.traty.data.apartments.UtilityTrendRepository(db)
     val purchaseGoals = ru.my.traty.data.purchases.PurchaseGoalRepository(db, categories)
     val financialReports = ru.my.traty.data.reporting.FinancialReportRepository(db)
     val reconciliations = ReconciliationRepository(db, categories)
     val onboarding = OnboardingRepository(db, settings)
     val incomes = IncomeRepository(db)
-    val quickEntry = QuickEntry(db, categories, settings, debugLog = debugEntryLog(context), clientProvider = llm)
+    val hints = PrefsHintStore(context.applicationContext)
+    val weeklyTasks = WeeklyTaskRepository(db)
+    val postSaveHints = PostSaveHintChecker(db, hints, financialReports, weeklyTasks)
+    val quickEntry = QuickEntry(
+        db, categories, settings, debugLog = debugEntryLog(context), postSaveHints = postSaveHints, clientProvider = llm,
+    )
     val debts = DebtRepository(db)
     val expenseItems = ExpenseItemRepository(db)
     val backups = BackupRepository(db)
@@ -143,15 +156,24 @@ class AppContainer(
         (client as? DeepSeekClient)?.let { DeepSeekReceiptExtractor(it, receiptDebugLog) }
     })
     val debtRemoval = DebtPaymentRemoval(db)
-    val expenseEdits = ExpenseEdits(db, debtRemoval)
+    val expenseEdits = ExpenseEdits(db, debtRemoval) { quickEntry.notifyChanged() }
     val budgets = BudgetRepository(db)
-    val weeklyTasks = WeeklyTaskRepository(db)
     val search = SearchRepository(db)
     val updates = UpdateRepository(settings, installedVersionOf(context))
     val whatsNew = WhatsNewRepository(settings, onboarding, installedVersionOf(context))
 
     /** Уведомления «потрачено 80 % / 100 % плана»; запускается из [TratyApp.onCreate]. */
-    val budgetAlerts = BudgetAlertWatcher(context.applicationContext, db, settings)
+    val budgetAlerts = BudgetAlertWatcher(context.applicationContext, db, settings, postSaveHints, hints)
+
+    /** Импорт истории CSV обновляет расчёты без серии уведомлений. */
+    suspend fun importCsv(parsed: CsvParseResult): ImportResult =
+        budgetAlerts.withoutAlerts { CsvImporter(db, categories).import(parsed) }
+            .also { quickEntry.notifyChanged() }
+
+    /** Восстановление полной копии обновляет расчёты без серии уведомлений. */
+    suspend fun restoreBackup(backup: FullBackup): RestoreResult =
+        budgetAlerts.withoutAlerts(clearPrevious = true) { fullBackupImporter.restore(backup) }
+            .also { quickEntry.notifyChanged() }
 
     /** Модель GigaAM: качается в filesDir; можно положить вручную в Android/data/<пакет>/files/models/gigaam. */
     val models = ModelManager(

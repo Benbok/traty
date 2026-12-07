@@ -92,10 +92,10 @@ class CaptureViewModel(app: Application) : AndroidViewModel(app) {
         return viewModelScope.launch {
             try {
                 val result = c.quickEntry.save(draft)
-                if (result.saved.count == 0) {
-                    _error.value = "Нет корректных сумм — нечего сохранять"
-                } else {
-                    _finish.value = true
+                when {
+                    result.saved.count == 0 -> _error.value = "Нет корректных сумм — нечего сохранять"
+                    result.limitHint != null -> _ui.value = CaptureUi.Saved(result, draft)
+                    else -> _finish.value = true
                 }
             } finally {
                 saving = false

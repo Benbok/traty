@@ -23,6 +23,8 @@ object QuestionRules {
         Rule("""сколько\s.*(купил|покупал|взял|брал)""", Intents.TOTAL),
         Rule("""в\s+среднем|средн\S*\s+(трат|чек|покупк|в\s+день)""", Intents.AVERAGE),
         Rule("""по\s+плану|перерасход|лимит|план\S*\s+трат|бюджет""", Intents.PLAN),
+        Rule("""итог\S*\s+(недел|недельн\S*\s+зада|задач\S*\s+на\s+недел)|как\s+(прошл|идет|выполн)\S*\s+(недельн\S*\s+)?(задач|задани)|прогресс\s+(недельн\S*\s+)?(задач|задани)|выполнил\S*\s+ли\s+(я\s+)?(задач|задани)""", Intents.WEEKLY_RESULT),
+        Rule("""недельн\S*\s+(задач|задани)|задач\S*\s+на\s+недел|задани\S*\s+на\s+недел|(сократ|уменьш|сниз|урез)\S*\s+(трат|расход)|меньше\s+тратить\s+на|тратить\s+меньше\s+на""", Intents.WEEKLY_TASK),
         Rule("""сэконом|эконом|совет|тратить\s+меньше""", Intents.ADVICE),
         Rule("""баланс|на\s+сч[её]т[еу]|сколько\s+(у\s+меня\s+)?денег""", Intents.BALANCE),
         Rule("""доход|заработ|поступлен|зарплат|в\s+плюсе|в\s+минусе""", Intents.INCOME),
@@ -35,13 +37,15 @@ object QuestionRules {
     )
 
     /** Запрос по ключевым словам; null — в вопросе нет ничего про деньги. */
-    fun guess(question: String, categories: List<CategoryWithSubs>): AssistantQuery? {
+    fun guess(question: String, categories: List<CategoryWithSubs>, today: LocalDate = LocalDate.now()): AssistantQuery? {
         val text = fold(question)
-        return AssistantLabelQuestions.guess(text, categories) { guessUnlabelled(it, categories) }
-            ?: guessUnlabelled(text, categories)
+        return AssistantLabelQuestions.guess(text, categories) { guessUnlabelled(it, categories, today) }
+            ?: guessUnlabelled(text, categories, today)
     }
 
-    private fun guessUnlabelled(text: String, categories: List<CategoryWithSubs>): AssistantQuery? {
+    private fun guessUnlabelled(text: String, categories: List<CategoryWithSubs>, today: LocalDate): AssistantQuery? {
+        PurchaseGoalCommands.guess(text, today)?.let { return it }
+        EntryCommands.guess(text)?.let { return it }
         ProductReportRequest.guess(text, categories)?.let { return it }
         ProductRanking.guess(text)?.let { return it }
         ItemFlavor.allTimeSubject(text)?.let { return AssistantQuery(intent = Intents.TOTAL, categories = listOf(it)) }
@@ -54,7 +58,7 @@ object QuestionRules {
             categories = broadPetCategory(text, intent, categories)?.let(::listOf)
                 ?: item?.takeIf { intent == Intents.TOTAL }?.let(::listOf)
                 ?: categoriesIn(text, categories).ifEmpty { subjectIn(text) },
-            amount = if (intent == Intents.AFFORD) AssistantQueries.amountIn(text) else null,
+            amount = if (intent == Intents.AFFORD || intent == Intents.WEEKLY_TASK) AssistantQueries.amountIn(text) else null,
             limit = if (intent == Intents.TOP) Regex("""топ[\s-]*(\d{1,2})""").find(text)?.groupValues?.get(1)?.toIntOrNull() else null,
             groupBy = if (intent == Intents.TREND) groupIn(text) else null,
         )
@@ -139,7 +143,7 @@ object QuestionRules {
                 base.copy(categories = guessed.categories, purchasedItem = null)
             else -> base.copy(purchasedItem = null)
         }
-        val corrected = AssistantQueries.correct(question, query, previous, categories)
+        val corrected = AssistantQueries.correct(question, query, previous, categories, today)
         val broadPet = broadPetCategory(fold(question), corrected.intent, categories)
         val scoped = if (broadPet == null) corrected else corrected.copy(
             categories = listOf(broadPet),

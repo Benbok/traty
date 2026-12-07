@@ -47,7 +47,7 @@ internal fun utilityShareText(
     items: List<TenantShareItem>,
     includeMeters: Boolean = true,
 ): String = buildString {
-    appendLine("Аренда · ${formatMonth(month)}")
+    appendLine("ЖКХ · ${formatMonth(month)}")
 
     val nonEmptyMeters = meters.filter { meter -> meter.values.any { it.reading != null } }
     if (includeMeters && nonEmptyMeters.isNotEmpty()) {

@@ -22,4 +22,7 @@ data class TratySpacing(
     val huge: Dp = 48.dp,
 )
 
+/** Максимальная ширина колонки для экранов с преимущественно текстовым содержимым. */
+val TratyReadingWidth = 680.dp
+
 val LocalTratySpacing = staticCompositionLocalOf { TratySpacing() }

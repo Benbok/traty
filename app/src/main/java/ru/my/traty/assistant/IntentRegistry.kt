@@ -50,6 +50,10 @@ object IntentRegistry {
         IntentSpec(Intents.RESUME_SUB, IntentKind.COMMAND, """«возобнови подписку Netflix», «сними с паузы»: place — название"""),
         IntentSpec(Intents.EDIT_SUB, IntentKind.COMMAND, """«подписка Яндекс подорожала до 400», «перенеси списание Netflix на 20 ноября»: place — название, amount — новая сумма в рублях, from — новая дата списания ГГГГ-ММ-ДД (только если названа)"""),
         IntentSpec(Intents.ADVICE, IntentKind.QUESTION, """советы: где сэкономить, что не так, как тратить меньше"""),
+        IntentSpec(Intents.WEEKLY_TASK, IntentKind.COMMAND, """хочу сократить траты в выбранной категории / предложи недельную задачу: categories — название категории, amount — необязательный недельный лимит в рублях"""),
+        IntentSpec(Intents.WEEKLY_RESULT, IntentKind.QUESTION, """итог или прогресс недельной задачи: categories — категория, если названа"""),
+        IntentSpec(Intents.RESCHEDULE_PURCHASE, IntentKind.COMMAND, """«перенеси покупку Наушники на 25 декабря», «перенеси срок цели ноутбук на 15 января»: place — название покупки, from — новая дата ГГГГ-ММ-ДД (только если названа)"""),
+        IntentSpec(Intents.ADD_ENTRY, IntentKind.COMMAND, """«запиши трату кофе 250», «добавь расход такси 400», «добавь доход зарплата 80000»: создание траты или дохода"""),
         IntentSpec(Intents.UNKNOWN, IntentKind.QUESTION, """вопрос не про траты и доходы"""),
     )
 

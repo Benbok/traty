@@ -80,6 +80,8 @@ class ApartmentRepositoryTest {
         original.categories().insert(Category(name = "Не потерять", emoji = "✓"))
         val sql = original.openHelper.writableDatabase
         listOf(
+            "utility_trend_meter_links", "utility_trend_month_inputs",
+            "utility_charges", "utility_bills", "utility_templates",
             "purchase_contributions", "purchase_goals",
             "submission_readings", "reading_submissions", "meter_readings", "meter_registers", "meters", "apartments",
         ).forEach { sql.execSQL("DROP TABLE `$it`") }

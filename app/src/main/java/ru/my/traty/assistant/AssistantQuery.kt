@@ -5,6 +5,7 @@ import kotlinx.serialization.Transient
 import kotlinx.serialization.json.Json
 import ru.my.traty.data.CategoryWithSubs
 import ru.my.traty.data.labels.ExpenseLabel
+import java.time.LocalDate
 
 /** Что спросил пользователь — в виде запроса к данным. ИИ переводит в него вопрос, считает приложение. */
 @Serializable
@@ -66,6 +67,8 @@ object Intents {
     const val INCOME = "income"
     const val AFFORD = "afford"
     const val ADVICE = "advice"
+    const val WEEKLY_TASK = "weekly_task"
+    const val WEEKLY_RESULT = "weekly_result"
     const val PLAN = "plan"
     const val BALANCE = "balance"
     const val SUGGEST_PLAN = "suggest_plan"
@@ -83,6 +86,8 @@ object Intents {
     const val CANCEL_DEBT = "cancel_debt"
     const val DELETE_EXPENSE = "delete_expense"
     const val MOVE_EXPENSE = "move_expense"
+    const val RESCHEDULE_PURCHASE = "reschedule_purchase"
+    const val ADD_ENTRY = "add_entry"
     const val UNKNOWN = "unknown"
 
     val ALL: List<String> = IntentRegistry.ALL.map { it.key }
@@ -117,6 +122,8 @@ object AssistantQueries {
     private val debtRe = Regex("""(?<![\p{L}])(долг\S*|должен\S*|должна|кредит\S*|рассрочк\S*|частями|долями|переплат\S*)""")
     private val spentRe = Regex("""потрат|ушло|трачу|расход""")
     private val resumeSubRe = Regex("""(возобнов|верни|включи|восстанов|продолж)\S*.*(подписк|платеж)|сними\s+с\s+паузы""")
+    private val weeklyResultRe = Regex("""итог\S*\s+(недел|недельн\S*\s+зада|задач\S*\s+на\s+недел)|как\s+(прошл|идет|выполн)\S*\s+(недельн\S*\s+)?(задач|задани)|прогресс\s+(недельн\S*\s+)?(задач|задани)|выполнил\S*\s+ли\s+(я\s+)?(задач|задани)""")
+    private val weeklyTaskRe = Regex("""недельн\S*\s+(задач|задани)|задач\S*\s+на\s+недел|задани\S*\s+на\s+недел|(сократ|уменьш|сниз|урез)\S*\s+(трат|расход)|меньше\s+тратить\s+на|тратить\s+меньше\s+на""")
 
     /**
      * Команды про план и подписки модель иногда принимает за вопрос («поставь лимит на кафе 2500» → afford/plan).
@@ -127,8 +134,10 @@ object AssistantQueries {
         q: AssistantQuery,
         previous: AssistantQuery? = null,
         categories: List<CategoryWithSubs> = emptyList(),
+        today: LocalDate = LocalDate.now(),
     ): AssistantQuery {
         val text = question.lowercase().replace('ё', 'е')
+        PurchaseGoalCommands.detect(text, q, today)?.let { return it }
         DebtCommands.detect(text, q, previous)?.let { return it }
         ExpenseCommands.detect(text, q, previous, categories)?.let { return it }
         val sub = subWordRe.containsMatchIn(text)
@@ -161,7 +170,12 @@ object AssistantQueries {
                 }
             }
             q.intent != Intents.SET_PLAN && suggestPlanRe.containsMatchIn(text) -> q.copy(intent = Intents.SUGGEST_PLAN)
-            else -> q
+            weeklyResultRe.containsMatchIn(text) -> q.copy(intent = Intents.WEEKLY_RESULT)
+            q.intent != Intents.SET_PLAN && weeklyTaskRe.containsMatchIn(text) -> q.copy(
+                intent = Intents.WEEKLY_TASK,
+                amount = q.amount ?: amountIn(text),
+            )
+            else -> EntryCommands.detect(text, q) ?: q
         }
     }
 

@@ -55,7 +55,7 @@ class UtilityShareTest {
             includeMeters = true,
         ).replace('\u00A0', ' ')
 
-        assertTrue(text.startsWith("Аренда · "))
+        assertTrue(text.startsWith("ЖКХ · "))
         assertTrue(text.contains("42,5 м³"))
         assertTrue(text.contains("Отопление (70% от 6 897,92 ₽) — 4 828,54 ₽"))
         assertTrue(text.contains("Вывоз мусора — 500 ₽"))

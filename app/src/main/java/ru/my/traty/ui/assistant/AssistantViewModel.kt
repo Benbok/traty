@@ -17,74 +17,36 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ru.my.traty.TratyApp
 import ru.my.traty.ai.LlmClient
-import ru.my.traty.assistant.AssistantContext
-import ru.my.traty.assistant.DebtAction
-import ru.my.traty.assistant.DebtChange
-import ru.my.traty.assistant.DebtWithPaid
-import ru.my.traty.assistant.ExpenseAction
-import ru.my.traty.assistant.ExpenseChange
 import ru.my.traty.assistant.AssistantAnswers
 import ru.my.traty.assistant.AssistantData
-import ru.my.traty.assistant.Intents
-import ru.my.traty.assistant.ProductResolution
-import ru.my.traty.assistant.AssistantFallback
-import ru.my.traty.assistant.Balance
 import ru.my.traty.assistant.AssistantEngine
+import ru.my.traty.assistant.AssistantFallback
 import ru.my.traty.assistant.AssistantLabelQuestions
 import ru.my.traty.assistant.AssistantPrompts
 import ru.my.traty.assistant.AssistantQueries
 import ru.my.traty.assistant.AssistantQuery
 import ru.my.traty.assistant.AssistantTurn
+import ru.my.traty.assistant.DebtAction
+import ru.my.traty.assistant.DebtChange
+import ru.my.traty.assistant.ExpenseAction
+import ru.my.traty.assistant.ExpenseChange
+import ru.my.traty.assistant.Intents
 import ru.my.traty.assistant.PlanProposal
+import ru.my.traty.assistant.ProductResolution
+import ru.my.traty.assistant.PurchaseGoalRescheduleProposal
 import ru.my.traty.assistant.QuestionRules
-import ru.my.traty.assistant.SubAction
 import ru.my.traty.assistant.SubscriptionChange
+import ru.my.traty.assistant.WeeklyTaskProposal
+import ru.my.traty.capture.EntryRow
 import ru.my.traty.data.AppSettings
 import ru.my.traty.data.ExpenseEditResult
 import ru.my.traty.data.ExpenseMove
 import ru.my.traty.data.ExpenseWithCategory
 import ru.my.traty.data.LlmProvider
 import ru.my.traty.data.selectable
-import ru.my.traty.data.budget.BudgetRepository
-import ru.my.traty.data.budget.PlanKey
-import ru.my.traty.data.recurring.RecurringRepository
 import ru.my.traty.ui.labels.expenseLabelsFlow
-import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-
-/** Одна реплика в разговоре с помощником. */
-data class ChatMessage(
-    val id: Long,
-    val fromUser: Boolean,
-    val text: String,
-    /** Крупная цифра под ответом. */
-    val headline: String? = null,
-    val caption: String? = null,
-    /** Траты, на которых построен ответ, — для «Показать траты». */
-    val expenseIds: List<Long> = emptyList(),
-    /** Что именно ушло в ИИ на втором шаге — показывается по кнопке «Что отправлено». */
-    val sentFacts: String? = null,
-    val error: Boolean = false,
-    /** Предложенные строки «Плана трат» — добавляются по кнопке. */
-    val planProposals: List<PlanProposal> = emptyList(),
-    val planMonth: Int? = null,
-    /** Сколько строк уже добавлено в план; null — ещё не добавляли. */
-    val planApplied: Int? = null,
-    /** Предложенные изменения подписок — выполняются по кнопке. */
-    val subscriptionChanges: List<SubscriptionChange> = emptyList(),
-    /** Сколько изменений подписок уже выполнено; null — ещё нет. */
-    val subscriptionsApplied: Int? = null,
-    /** Предложенные изменения покупок частями — выполняются по кнопке. */
-    val debtChanges: List<DebtChange> = emptyList(),
-    /** Сколько изменений покупок уже выполнено; null — ещё нет. */
-    val debtsApplied: Int? = null,
-    /** Предложенные удаления и переносы трат — выполняются по кнопке и возвращаются кнопкой «Вернуть». */
-    val expenseChanges: List<ExpenseChange> = emptyList(),
-    val expensesApplied: Int? = null,
-    val expensesUndone: Boolean = false,
-    val productReport: ru.my.traty.assistant.ProductReportResult? = null,
-)
 
 /**
  * Помощник «Спросить ИИ». Ответ строится в два шага: ИИ переводит вопрос в запрос ([AssistantQuery]),
@@ -104,8 +66,6 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     var sheetRows by mutableStateOf<List<ExpenseWithCategory>?>(null)
         private set
 
-    private val budgets = BudgetRepository(c.db)
-    private val subscriptions = RecurringRepository(c.db)
     private val housingConversation = ru.my.traty.assistant.apartments.ApartmentConversation()
     private val history = ArrayList<AssistantTurn>()
     private var nextId = 1L
@@ -125,9 +85,8 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                 val s = c.settings.current()
                 val today = LocalDate.now()
                 val categories = c.db.categories().getActiveWithSubs().selectable()
-                // Шаг 1: вопрос → запрос. Если ИИ не ответил, пробуем понять вопрос правилами
                 var aiDown: Exception? = null
-                val guessed = QuestionRules.guess(question, categories)
+                val guessed = QuestionRules.guess(question, categories, today)
                 val previous = history.lastOrNull()?.let { turn ->
                     AssistantQueries.decode(turn.queryJson)?.copy(ids = turn.expenseIds, shownProductKeys = turn.shownProductKeys)
                 }
@@ -142,7 +101,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                             system = AssistantPrompts.querySystem(categories, today, s.periodStartDay) + "\n" + housingCatalog,
                             user = stepOneUser,
                             jsonMode = true,
-                        )
+                        ),
                     )
                 } catch (e: CancellationException) {
                     throw e
@@ -150,8 +109,10 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                     aiDown = e
                     null
                 }
-                val housingReply = housingConversation.reply(question, fromAi, housing, today, client,
-                    AssistantAnswers.sent(stepOneUser, categories.map { it.category.name }, null) + "\n" + housingCatalog)
+                val housingReply = housingConversation.reply(
+                    question, fromAi, housing, today, client,
+                    AssistantAnswers.sent(stepOneUser, categories.map { it.category.name }, null) + "\n" + housingCatalog,
+                )
                 if (housingReply != null) {
                     history.clear()
                     messages += ChatMessage(nextId++, false, housingReply.text, sentFacts = housingReply.sentFacts)
@@ -159,7 +120,6 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val offline = aiDown != null
                 val offlineReason = aiDown?.message
-                // Траты прошлого ответа приложение помнит само: «удали их» относится ровно к ним
                 val query = QuestionRules.resolve(question, fromAi, guessed, today, s.periodStartDay, previous, categories)
                 if (aiDown != null && query.intent == Intents.UNKNOWN) throw aiDown
                 if (client == null && query.intent == Intents.UNKNOWN) {
@@ -169,28 +129,23 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                 history += AssistantTurn(question, AssistantQueries.encode(query))
                 while (history.size > AssistantPrompts.HISTORY) history.removeAt(0)
 
-                val expectation = c.reconciliations.expectation()
-                val balance = expectation?.let {
-                    Balance(it.expectedKopecks, Instant.ofEpochMilli(it.sinceMillis).atZone(zone).toLocalDate())
-                }
-                val budgets = c.db.budgets().getAll()
-                val debts = c.debts.activeWithPayments(zone).map { (d, paid) -> DebtWithPaid(d, paid) }
-                val calculated = withContext(Dispatchers.Default) {
-                    val expenses = c.db.expenses().getAllWithCategory()
-                    val expenseItems = c.expenseItems.getForAll(expenses.map { it.expense.id })
-                    val ctx = AssistantContext(
-                        expenses = expenses,
-                        incomes = c.db.incomes().getAll(),
-                        recurring = c.db.recurring().getAll(),
-                        today = today,
-                        startDay = s.periodStartDay,
-                        zone = zone,
-                        budgets = budgets,
-                        categories = categories,
-                        balance = balance,
-                        debts = debts,
-                        expenseItems = expenseItems,
+                if (query.intent == Intents.ADD_ENTRY) {
+                    val prep = prepareAssistantEntry(c, question)
+                    messages += ChatMessage(
+                        id = nextId++,
+                        fromUser = false,
+                        text = prep.text,
+                        headline = prep.headline,
+                        caption = prep.caption,
+                        entryProposal = prep.proposal,
                     )
+                    return@launch
+                }
+
+                val ctx = withContext(Dispatchers.Default) {
+                    loadAssistantContext(c, categories, today, s.periodStartDay, zone)
+                }
+                val calculated = withContext(Dispatchers.Default) {
                     val scoped = if (query.labels.isEmpty()) query else {
                         AssistantLabelQuestions.attachMatches(query, expenseLabelsFlow(c, zone, includeHidden = true).first())
                     }
@@ -207,9 +162,12 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                 } else null
                 val data = withContext(Dispatchers.Default) { ProductResolution.answer(calculated, decision) }
                 val remembered = data.expenseIds.ifEmpty { data.expenseChanges.map { it.id } }
-                history.lastIndex.takeIf { it >= 0 }?.let { history[it] = history[it].copy(
-                    expenseIds = remembered, shownProductKeys = data.productReport?.shownKeys.orEmpty(),
-                ) }
+                history.lastIndex.takeIf { it >= 0 }?.let {
+                    history[it] = history[it].copy(
+                        expenseIds = remembered,
+                        shownProductKeys = data.productReport?.shownKeys.orEmpty(),
+                    )
+                }
                 val template = AssistantAnswers.template(query.intent, data)
                 val asked = client != null && !offline && data.direct == null && template == null
                 val text = data.direct ?: template ?: when {
@@ -230,6 +188,8 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                     subscriptionChanges = data.subscriptionChanges,
                     debtChanges = data.debtChanges,
                     expenseChanges = data.expenseChanges,
+                    weeklyTaskProposals = data.weeklyTaskProposals,
+                    purchaseGoalReschedules = data.purchaseGoalReschedules,
                     productReport = data.productReport,
                 )
             } catch (e: CancellationException) {
@@ -245,7 +205,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     /** Шаг 2: ответ словами по посчитанным цифрам. Если ИИ не ответил, цифры всё равно показываются. */
     private suspend fun answer(client: LlmClient, question: String, data: AssistantData): String = try {
         AssistantPrompts.clean(
-            client.complete(AssistantPrompts.ANSWER_SYSTEM, AssistantPrompts.answerUser(question, data.facts), jsonMode = false)
+            client.complete(AssistantPrompts.ANSWER_SYSTEM, AssistantPrompts.answerUser(question, data.facts), jsonMode = false),
         )
     } catch (e: CancellationException) {
         throw e
@@ -253,24 +213,22 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         AssistantFallback.text(data)
     }
 
-    /** Добавляет отмеченные строки предложения в «План трат» (повторяются и в следующих месяцах). */
+    /** Перепроверяет план трат и добавляет/убирает отмеченные строки (идемпотентно при повторе). */
     fun applyPlan(messageId: Long, selected: List<PlanProposal>) {
-        val index = messages.indexOfFirst { it.id == messageId }
-        val m = messages.getOrNull(index) ?: return
+        val m = messages.firstOrNull { it.id == messageId } ?: return
         val month = m.planMonth ?: return
-        if (selected.isEmpty()) return
+        if (selected.isEmpty() || m.planApplied != null) return
         viewModelScope.launch {
             try {
-                selected.forEach { p ->
-                    if (p.remove) {
-                        budgets.removeFrom(PlanKey(p.categoryId, p.subcategoryId), month)
-                    } else {
-                        val subId = p.newSubcategory?.let { name -> subcategoryId(p.categoryId, name) } ?: p.subcategoryId
-                        budgets.set(PlanKey(p.categoryId, subId), month, p.amountKopecks, repeats = true)
+                when (val outcome = confirmPlans(c, month, selected)) {
+                    is PlanApplyOutcome.Applied -> updateMessage(messageId) { copy(planApplied = outcome.count) }
+                    is PlanApplyOutcome.Refreshed -> updateMessage(messageId) {
+                        copy(text = outcome.message, headline = outcome.headline, planProposals = outcome.proposals)
+                    }
+                    is PlanApplyOutcome.Unavailable -> updateMessage(messageId) {
+                        copy(text = outcome.message, planProposals = emptyList())
                     }
                 }
-                val i = messages.indexOfFirst { it.id == messageId }
-                if (i >= 0) messages[i] = messages[i].copy(planApplied = selected.size)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -279,33 +237,92 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Выполняет отмеченные изменения подписок. Платёж читается заново: пока шёл разговор, он мог измениться. */
-    fun applySubscriptions(messageId: Long, selected: List<SubscriptionChange>) {
-        if (selected.isEmpty()) return
+    /** Перепроверяет предложение по истории и создаёт недельную задачу (повтор возвращает уже созданную). */
+    fun applyWeeklyTasks(messageId: Long, selected: List<WeeklyTaskProposal>) {
+        val m = messages.firstOrNull { it.id == messageId } ?: return
+        if (selected.isEmpty() || m.weeklyTaskApplied != null) return
         viewModelScope.launch {
             try {
-                var done = 0
-                selected.forEach { ch ->
-                    val item = c.db.recurring().getById(ch.id) ?: return@forEach
-                    when (ch.action) {
-                        SubAction.CANCEL -> subscriptions.remove(item)
-                        SubAction.PAUSE -> subscriptions.setPaused(item, true)
-                        SubAction.RESUME -> subscriptions.setPaused(item, false)
-                        SubAction.EDIT -> subscriptions.save(
-                            item.copy(
-                                amountKopecks = ch.newAmountKopecks ?: item.amountKopecks,
-                                nextEpochDay = ch.newNextDay?.toEpochDay() ?: item.nextEpochDay,
-                            )
-                        )
+                when (val outcome = confirmWeeklyTasks(c, selected, zone)) {
+                    is WeeklyApplyOutcome.Applied -> updateMessage(messageId) { copy(weeklyTaskApplied = outcome.count) }
+                    is WeeklyApplyOutcome.Refreshed -> updateMessage(messageId) {
+                        copy(text = outcome.message, headline = outcome.headline, weeklyTaskProposals = outcome.proposals)
                     }
-                    done++
+                    is WeeklyApplyOutcome.Unavailable -> updateMessage(messageId) {
+                        copy(text = outcome.message, weeklyTaskProposals = emptyList())
+                    }
                 }
-                val i = messages.indexOfFirst { it.id == messageId }
-                if (i >= 0) messages[i] = messages[i].copy(subscriptionsApplied = done)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                messages += ChatMessage(nextId++, false, "Не удалось создать задачу: ${e.message}", error = true)
+            }
+        }
+    }
+
+    /** Перепроверяет подписку и применяет изменения (идемпотентно при повторе). */
+    fun applySubscriptions(messageId: Long, selected: List<SubscriptionChange>) {
+        val m = messages.firstOrNull { it.id == messageId } ?: return
+        if (selected.isEmpty() || m.subscriptionsApplied != null) return
+        viewModelScope.launch {
+            try {
+                val startDay = c.settings.current().periodStartDay
+                when (val outcome = confirmSubscriptions(c, selected, LocalDate.now(zone), startDay, zone)) {
+                    is SubscriptionApplyOutcome.Applied -> updateMessage(messageId) { copy(subscriptionsApplied = outcome.count) }
+                    is SubscriptionApplyOutcome.Refreshed -> updateMessage(messageId) {
+                        copy(text = outcome.message, headline = outcome.headline, subscriptionChanges = outcome.changes)
+                    }
+                    is SubscriptionApplyOutcome.Unavailable -> updateMessage(messageId) {
+                        copy(text = outcome.message, subscriptionChanges = emptyList())
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 messages += ChatMessage(nextId++, false, "Не удалось изменить подписку: ${e.message}", error = true)
+            }
+        }
+    }
+
+    /** Перепроверяет цель покупки и переносит срок через [PurchaseGoalRepository.reschedule]. */
+    fun applyPurchaseGoalReschedules(messageId: Long, selected: List<PurchaseGoalRescheduleProposal>) {
+        val m = messages.firstOrNull { it.id == messageId } ?: return
+        if (selected.isEmpty() || m.purchaseRescheduleApplied != null) return
+        viewModelScope.launch {
+            try {
+                when (val outcome = confirmPurchaseGoalReschedules(c, selected, zone)) {
+                    is PurchaseRescheduleOutcome.Applied -> updateMessage(messageId) { copy(purchaseRescheduleApplied = outcome.count) }
+                    is PurchaseRescheduleOutcome.Refreshed -> updateMessage(messageId) {
+                        copy(text = outcome.message, headline = outcome.headline, purchaseGoalReschedules = outcome.proposals)
+                    }
+                    is PurchaseRescheduleOutcome.Unavailable -> updateMessage(messageId) {
+                        copy(text = outcome.message, purchaseGoalReschedules = emptyList())
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                messages += ChatMessage(nextId++, false, "Не удалось перенести срок покупки: ${e.message}", error = true)
+            }
+        }
+    }
+
+    /** Перепроверяет повторы и сохраняет выбранные операции через QuickEntry (повторно не дублирует). */
+    fun applyEntryProposal(messageId: Long, selectedRows: List<EntryRow>) {
+        val m = messages.firstOrNull { it.id == messageId } ?: return
+        val proposal = m.entryProposal ?: return
+        if (selectedRows.isEmpty() || m.entriesApplying || m.entriesApplied != null) return
+        updateMessage(messageId) { copy(entriesApplying = true) }
+        viewModelScope.launch {
+            try {
+                val outcome = confirmAssistantEntries(c, proposal, selectedRows)
+                updateMessage(messageId) { withEntryOutcome(outcome) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                messages += ChatMessage(nextId++, false, "Не удалось сохранить запись: ${e.message}", error = true)
+            } finally {
+                updateMessage(messageId) { copy(entriesApplying = false) }
             }
         }
     }
@@ -325,8 +342,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     done++
                 }
-                val i = messages.indexOfFirst { it.id == messageId }
-                if (i >= 0) messages[i] = messages[i].copy(debtsApplied = done)
+                updateMessage(messageId) { copy(debtsApplied = done) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -352,8 +368,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
                 undoable[messageId] = result
-                val i = messages.indexOfFirst { it.id == messageId }
-                if (i >= 0) messages[i] = messages[i].copy(expensesApplied = result.done)
+                updateMessage(messageId) { copy(expensesApplied = result.done) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -368,8 +383,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 c.expenseEdits.undo(result)
-                val i = messages.indexOfFirst { it.id == messageId }
-                if (i >= 0) messages[i] = messages[i].copy(expensesUndone = true)
+                updateMessage(messageId) { copy(expensesUndone = true) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -379,11 +393,9 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Подкатегория из предложения ИИ: создаём, а если её уже успели завести — берём существующую. */
-    private suspend fun subcategoryId(categoryId: Long, name: String): Long {
-        c.db.categories().getActiveWithSubs().firstOrNull { it.category.id == categoryId }
-            ?.subs?.firstOrNull { it.name.equals(name, ignoreCase = true) }?.let { return it.id }
-        return c.categories.addSubcategory(categoryId, name)
+    private inline fun updateMessage(messageId: Long, transform: ChatMessage.() -> ChatMessage) {
+        val i = messages.indexOfFirst { it.id == messageId }
+        if (i >= 0) messages[i] = messages[i].transform()
     }
 
     fun showExpenses(ids: List<Long>) = viewModelScope.launch {

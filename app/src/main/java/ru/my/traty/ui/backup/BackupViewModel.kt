@@ -84,9 +84,7 @@ class BackupViewModel(app: Application) : AndroidViewModel(app) {
         val backup = offer?.backup ?: return
         offer = null
         launchGuarded(RESTORE_FAILED) {
-            val r = c.fullBackupImporter.restore(backup)
-            // Виджеты и плитка пересчитывают суммы по новой базе; напоминания читают базу сами при следующем запуске
-            c.quickEntry.notifyChanged()
+            val r = c.restoreBackup(backup)
             notice = if (r.settingsRestored) {
                 BackupNotice("Данные восстановлены из копии. $KEYS_HINT")
             } else {

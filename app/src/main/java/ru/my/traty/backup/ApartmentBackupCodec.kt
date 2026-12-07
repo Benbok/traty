@@ -17,6 +17,8 @@ object ApartmentBackupCodec {
             s.readings.map { it.copy(id = v.getValue(it.id), registerId = r.getValue(it.registerId)) },
             s.submissions.map { it.copy(id = t.getValue(it.id), meterId = m.getValue(it.meterId)) },
             s.submissionReadings.map { it.copy(submissionId = t.getValue(it.submissionId), readingId = v.getValue(it.readingId)) },
+            s.utilityTrendLinks.map { it.copy(apartmentId = a.getValue(it.apartmentId), registerId = r.getValue(it.registerId)) },
+            s.utilityTrendInputs.map { it.copy(apartmentId = a.getValue(it.apartmentId)) },
         )
     }
     fun checked(s: ApartmentSnapshot): ApartmentSnapshot = try {

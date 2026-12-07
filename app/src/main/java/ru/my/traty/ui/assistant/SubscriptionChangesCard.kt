@@ -11,7 +11,14 @@ internal fun SubscriptionChanges(m: ChatMessage, onApply: (List<SubscriptionChan
     val action = changes.first().action
     ChangeChecklist(
         key = m.id,
-        rows = changes.map { ChangeRow(it.title, it.summary, it.newAmountKopecks ?: it.amountKopecks) },
+        rows = changes.map {
+            ChangeRow(
+                title = it.title,
+                summary = it.summary,
+                expectedResult = it.expectedResult.ifBlank { null },
+                amountKopecks = it.newAmountKopecks ?: it.amountKopecks,
+            )
+        },
         applied = m.subscriptionsApplied,
         texts = when (action) {
             SubAction.CANCEL -> ChangeTexts(

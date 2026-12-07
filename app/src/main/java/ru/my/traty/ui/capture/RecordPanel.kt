@@ -59,6 +59,9 @@ fun RecordPanel(
                     ui.result.createdText()?.let {
                         Text(it, style = TratyTheme.typography.bodyMedium, color = TratyTheme.colors.onSurfaceVariant)
                     }
+                    ui.result.limitHint?.let {
+                        Text(it, style = TratyTheme.typography.bodyMedium, color = TratyTheme.colors.expense)
+                    }
                     TratyButton(onClick = onEdit) { Text("Изменить") }
                 }
                 is CaptureUi.Queued -> Text(

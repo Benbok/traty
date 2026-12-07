@@ -10,4 +10,5 @@ fun SaveResult.createdText(): String? = listOfNotNull(
 fun SaveResult.summary(): String = listOfNotNull(
     "Сохранено: ${saved.count}",
     createdText(),
+    limitHint,
 ).joinToString(". ")

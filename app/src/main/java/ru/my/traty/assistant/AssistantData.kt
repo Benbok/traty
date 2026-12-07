@@ -22,6 +22,10 @@ data class AssistantData(
     val debtChanges: List<DebtChange> = emptyList(),
     /** Удаление и перенос трат в другую категорию: только по кнопке. */
     val expenseChanges: List<ExpenseChange> = emptyList(),
+    /** Предложения недельных задач на основе истории: создаются только по кнопке. */
+    val weeklyTaskProposals: List<WeeklyTaskProposal> = emptyList(),
+    /** Предложение переноса срока покупки: применяется только по кнопке. */
+    val purchaseGoalReschedules: List<PurchaseGoalRescheduleProposal> = emptyList(),
     val productReport: ProductReportResult? = null,
     val itemSuggestions: List<ItemSuggestion> = emptyList(),
     val candidateNames: List<String> = emptyList(),

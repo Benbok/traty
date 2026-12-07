@@ -4,12 +4,8 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,22 +14,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -43,18 +30,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import ru.my.traty.assistant.PlanProposal
-import ru.my.traty.assistant.DebtChange
-import ru.my.traty.assistant.ExpenseChange
-import ru.my.traty.assistant.SubscriptionChange
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import ru.my.traty.assistant.DebtChange
+import ru.my.traty.assistant.ExpenseChange
+import ru.my.traty.assistant.PlanProposal
+import ru.my.traty.assistant.PurchaseGoalRescheduleProposal
+import ru.my.traty.assistant.SubscriptionChange
+import ru.my.traty.assistant.WeeklyTaskProposal
+import ru.my.traty.capture.EntryRow
 import ru.my.traty.data.ExpenseWithCategory
 import ru.my.traty.speech.SpeechEngines
 import ru.my.traty.ui.capture.ChimeRecordCues
@@ -66,23 +53,6 @@ import ru.my.traty.ui.designsystem.components.TratyIconButton
 import ru.my.traty.ui.designsystem.components.TratyTextButton
 import ru.my.traty.ui.designsystem.theme.TratyTheme
 import ru.my.traty.ui.home.ExpenseListSheet
-import ru.my.traty.ui.stats.ModeChip
-
-/** Готовые вопросы на пустом экране: чтобы не думать, что спросить. */
-private val SUGGESTIONS = listOf(
-    "Сколько я потратил в этом месяце?",
-    "На что ушло больше всего?",
-    "Сравни с прошлым месяцем",
-    "Как менялись траты по месяцам?",
-    "Когда я последний раз был в кафе?",
-    "Топ-5 покупок за месяц",
-    "Какие у меня подписки?",
-    "Могу ли я потратить 10 000 ₽ до конца месяца?",
-    "Как я иду по плану трат?",
-    "Предложи план трат на месяц",
-    "Сколько у меня денег на счёте?",
-    "Где я могу сэкономить?",
-)
 
 /** Вкладка «ИИ»: вопросы о тратах текстом или голосом, ответы по данным на телефоне. */
 @Composable
@@ -91,6 +61,9 @@ fun AssistantScreen(
     onOpenBudget: () -> Unit = {},
     onOpenRecurring: () -> Unit = {},
     onOpenDebts: () -> Unit = {},
+    onOpenWeekly: () -> Unit = {},
+    onOpenPurchases: () -> Unit = {},
+    onOpenHome: () -> Unit = {},
     onOpenExpense: (ExpenseWithCategory) -> Unit = {},
     draftQuestion: String? = null,
     onDraftOpened: () -> Unit = {},
@@ -150,12 +123,10 @@ fun AssistantScreen(
             verticalArrangement = Arrangement.spacedBy(TratyTheme.spacing.sm),
         ) {
             if (vm.messages.isEmpty()) {
-                item(key = "intro") {
-                    Intro(hasAi = vm.hasAi(settings), onPick = vm::ask)
-                }
+                item(key = "intro") { AssistantIntro(hasAi = vm.hasAi(settings), onPick = vm::ask) }
             }
             items(vm.messages, key = { it.id }) { m ->
-                if (m.fromUser) UserBubble(m.text) else AssistantBubble(
+                if (m.fromUser) AssistantUserBubble(m.text) else AssistantBubble(
                     m,
                     onShowExpenses = { vm.showExpenses(m.expenseIds) },
                     onShowProductExpenses = vm::showExpenses,
@@ -164,17 +135,23 @@ fun AssistantScreen(
                     onApplyDebts = { vm.applyDebts(m.id, it) },
                     onApplyExpenses = { vm.applyExpenses(m.id, it) },
                     onUndoExpenses = { vm.undoExpenses(m.id) },
+                    onApplyWeeklyTasks = { vm.applyWeeklyTasks(m.id, it) },
+                    onApplyPurchaseReschedules = { vm.applyPurchaseGoalReschedules(m.id, it) },
+                    onApplyEntryProposal = { vm.applyEntryProposal(m.id, it) },
                     onOpenBudget = onOpenBudget,
                     onOpenRecurring = onOpenRecurring,
                     onOpenDebts = onOpenDebts,
+                    onOpenWeekly = onOpenWeekly,
+                    onOpenPurchases = onOpenPurchases,
+                    onOpenHome = onOpenHome,
                 )
             }
             if (vm.busy) {
-                item(key = "busy") { Thinking() }
+                item(key = "busy") { AssistantThinking() }
             }
         }
 
-        InputBar(
+        AssistantInputBar(
             value = input,
             onValueChange = { input = it },
             recordState = recordState,
@@ -197,51 +174,6 @@ fun AssistantScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun Intro(hasAi: Boolean, onPick: (String) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = TratyTheme.spacing.lg, vertical = TratyTheme.spacing.md)) {
-        Text(
-            "Цифры считает приложение по вашим записям на телефоне. В ИИ уходят только итоговые суммы, названия категорий и мест, " +
-                "а он объясняет их и подсказывает, что можно сделать.",
-            style = TratyTheme.typography.bodySmall,
-            color = TratyTheme.colors.onSurfaceVariant,
-        )
-        if (!hasAi) {
-            Spacer(Modifier.height(TratyTheme.spacing.sm))
-            Text(
-                "Сейчас выбран разбор без ИИ: простые вопросы я понимаю по ключевым словам. Для свободных формулировок подключите DeepSeek в Настройках → «Разбор фраз и ИИ».",
-                style = TratyTheme.typography.bodySmall,
-                color = TratyTheme.colors.warning,
-            )
-        }
-        Spacer(Modifier.height(TratyTheme.spacing.md))
-        Text("Можно спросить", style = TratyTheme.typography.labelMedium, color = TratyTheme.colors.onSurfaceVariant)
-        Spacer(Modifier.height(TratyTheme.spacing.xs))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(TratyTheme.spacing.xs),
-            verticalArrangement = Arrangement.spacedBy(TratyTheme.spacing.xs),
-        ) {
-            SUGGESTIONS.forEach { s -> ModeChip(s, selected = false, onClick = { onPick(s) }) }
-        }
-    }
-}
-
-@Composable
-private fun UserBubble(text: String) {
-    Box(Modifier.fillMaxWidth().padding(horizontal = TratyTheme.spacing.lg), contentAlignment = Alignment.CenterEnd) {
-        Text(
-            text,
-            style = TratyTheme.typography.bodyMedium,
-            color = TratyTheme.colors.onPrimaryContainer,
-            modifier = Modifier
-                .widthIn(max = 300.dp)
-                .background(TratyTheme.colors.primaryContainer, TratyTheme.shapes.medium)
-                .padding(horizontal = TratyTheme.spacing.md, vertical = TratyTheme.spacing.sm),
-        )
-    }
-}
-
 @Composable
 private fun AssistantBubble(
     m: ChatMessage,
@@ -252,9 +184,15 @@ private fun AssistantBubble(
     onApplyDebts: (List<DebtChange>) -> Unit,
     onApplyExpenses: (List<ExpenseChange>) -> Unit,
     onUndoExpenses: () -> Unit,
+    onApplyWeeklyTasks: (List<WeeklyTaskProposal>) -> Unit,
+    onApplyPurchaseReschedules: (List<PurchaseGoalRescheduleProposal>) -> Unit,
+    onApplyEntryProposal: (List<EntryRow>) -> Unit,
     onOpenBudget: () -> Unit,
     onOpenRecurring: () -> Unit,
     onOpenDebts: () -> Unit,
+    onOpenWeekly: () -> Unit,
+    onOpenPurchases: () -> Unit,
+    onOpenHome: () -> Unit,
 ) {
     var showFacts by rememberSaveable(m.id) { mutableStateOf(false) }
     TratyCard(
@@ -291,6 +229,18 @@ private fun AssistantBubble(
                 Spacer(Modifier.height(TratyTheme.spacing.sm))
                 ExpenseChanges(m, onApply = onApplyExpenses, onUndo = onUndoExpenses)
             }
+            if (m.weeklyTaskProposals.isNotEmpty()) {
+                Spacer(Modifier.height(TratyTheme.spacing.sm))
+                WeeklyTaskProposals(m, onApply = onApplyWeeklyTasks, onOpenWeekly = onOpenWeekly)
+            }
+            if (m.purchaseGoalReschedules.isNotEmpty()) {
+                Spacer(Modifier.height(TratyTheme.spacing.sm))
+                PurchaseGoalReschedules(m, onApply = onApplyPurchaseReschedules, onOpenPurchases = onOpenPurchases)
+            }
+            if (m.entryProposal != null) {
+                Spacer(Modifier.height(TratyTheme.spacing.sm))
+                EntryProposals(m, onApply = onApplyEntryProposal, onOpenHome = onOpenHome)
+            }
             if (m.expenseIds.isNotEmpty() || m.sentFacts != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(TratyTheme.spacing.xs)) {
                     if (m.expenseIds.isNotEmpty()) {
@@ -312,86 +262,6 @@ private fun AssistantBubble(
                     style = TratyTheme.typography.bodySmall,
                     color = TratyTheme.colors.onSurfaceVariant,
                     modifier = Modifier.padding(top = TratyTheme.spacing.xs),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun Thinking() {
-    Row(
-        Modifier.padding(horizontal = TratyTheme.spacing.lg, vertical = TratyTheme.spacing.sm),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(TratyTheme.spacing.sm),
-    ) {
-        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = TratyTheme.colors.primary)
-        Text("Считаю и думаю…", style = TratyTheme.typography.bodySmall, color = TratyTheme.colors.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun InputBar(
-    value: String,
-    onValueChange: (String) -> Unit,
-    recordState: RecordState,
-    busy: Boolean,
-    onSend: () -> Unit,
-    onMic: () -> Unit,
-) {
-    val listening = recordState as? RecordState.Listening
-    // Запись остановлена, идёт распознавание: микрофон не нажимается, чтобы не начать новую запись
-    val recognizing = recordState is RecordState.Recognizing
-    Column(Modifier.fillMaxWidth().background(TratyTheme.colors.surface)) {
-        HorizontalDivider(color = TratyTheme.colors.borderSubtle)
-        val hint = when {
-            recognizing -> "Распознаю…"
-            listening != null -> listening.partial.ifBlank { "Слушаю… нажмите ещё раз, когда закончите" }
-            recordState is RecordState.Error -> recordState.message
-            else -> null
-        }
-        if (hint != null) {
-            Text(
-                hint,
-                style = TratyTheme.typography.bodySmall,
-                color = TratyTheme.colors.onSurfaceVariant,
-                modifier = Modifier.padding(start = TratyTheme.spacing.lg, end = TratyTheme.spacing.lg, top = TratyTheme.spacing.sm),
-            )
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = TratyTheme.spacing.md, vertical = TratyTheme.spacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(TratyTheme.spacing.xs),
-        ) {
-            OutlinedTextField(
-                value = value,
-                onValueChange = onValueChange,
-                placeholder = { Text("Спросите о тратах…") },
-                modifier = Modifier.weight(1f),
-                shape = TratyTheme.shapes.small,
-                maxLines = 4,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { if (!busy && value.isNotBlank()) onSend() }),
-            )
-            if (value.isBlank()) {
-                TratyIconButton(
-                    icon = if (listening != null) Icons.Filled.Stop else Icons.Filled.Mic,
-                    contentDescription = if (listening != null) "Закончить запись" else "Спросить голосом",
-                    onClick = onMic,
-                    enabled = !busy && !recognizing,
-                    containerColor = TratyTheme.colors.primary,
-                    tint = TratyTheme.colors.onPrimary,
-                    modifier = Modifier.size(48.dp),
-                )
-            } else {
-                TratyIconButton(
-                    icon = Icons.AutoMirrored.Filled.Send,
-                    contentDescription = "Отправить",
-                    onClick = onSend,
-                    enabled = !busy,
-                    containerColor = TratyTheme.colors.primary,
-                    tint = TratyTheme.colors.onPrimary,
-                    modifier = Modifier.size(48.dp),
                 )
             }
         }

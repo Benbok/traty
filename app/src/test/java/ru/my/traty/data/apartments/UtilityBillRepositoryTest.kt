@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -165,6 +166,23 @@ class UtilityBillRepositoryTest {
             }
         } finally {
             context.deleteDatabase(name)
+        }
+    }
+
+    @Test
+    fun voiceEntryDoesNotCreateDuplicateWhenMonthHasDetailedBill() = runTest {
+        Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build().withOpen { db ->
+            val apartment = db.apartments().insertApartment(Apartment(name = "Дом"))
+            val repo = UtilityBillRepository(db, CategoryRepository(db))
+            repo.save(UtilityBill(apartmentId = apartment, month = 202611, title = "Квитанция"), lines)
+            val error = try {
+                repo.saveVoiceServices(apartment, 202611, listOf(UtilityServiceDraft("Квитанция", 33_000)))
+                null
+            } catch (e: IllegalArgumentException) {
+                e
+            }
+            assertTrue(error != null)
+            assertEquals(lines, repo.observe(apartment).first().single().charges)
         }
     }
 

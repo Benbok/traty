@@ -9,6 +9,7 @@ internal data class DigestNotification(val title: String, val body: String, val 
 internal fun digestNotification(
     digest: DailyDigest?,
     goals: List<DigestGoalReminder>,
+    insights: List<String> = emptyList(),
 ): DigestNotification? {
     val due = goals.filter { it.remainingKopecks > 0 }
     val reminder = when (due.size) {
@@ -20,9 +21,14 @@ internal fun digestNotification(
         }
     }
     if (digest == null && reminder == null) return null
+    val parts = buildList {
+        reminder?.let(::add)
+        digest?.body?.let(::add)
+        addAll(insights)
+    }
     return DigestNotification(
         title = digest?.title ?: "Накопления на покупки",
-        body = listOfNotNull(reminder, digest?.body).joinToString("\n"),
+        body = parts.joinToString("\n"),
         opensPurchaseGoals = reminder != null,
     )
 }

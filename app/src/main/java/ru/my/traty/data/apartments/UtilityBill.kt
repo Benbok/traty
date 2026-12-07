@@ -8,6 +8,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Relation
 import kotlinx.serialization.Serializable
 import ru.my.traty.data.Expense
+import ru.my.traty.data.normalizeName
 import java.math.BigDecimal
 
 @Entity(
@@ -65,6 +66,10 @@ data class UtilityBillDetails(
 ) {
     val charges: List<UtilityCharge> get() = rows.sortedBy { it.position }.map { it.charge }
     val totalKopecks: Long get() = utilityTotal(charges)
+
+    internal val hasChargeDetails: Boolean get() = rows.size > 1 || rows.singleOrNull()?.let {
+        !normalizeName(it.charge.name, Int.MAX_VALUE).equals(normalizeName(bill.title, Int.MAX_VALUE), ignoreCase = true)
+    } == true
 }
 
 internal fun validUtilityMonth(month: Int): Boolean = month / 100 in 1..9999 && month % 100 in 1..12

@@ -11,8 +11,6 @@ import ru.my.traty.ai.LlmClient
 import ru.my.traty.ai.LlmHttpException
 import ru.my.traty.ai.OfflineEntryParser
 import ru.my.traty.ai.ParsedEntry
-import ru.my.traty.ai.PurchaseTerms
-import ru.my.traty.ai.PurchaseTermsParser
 import ru.my.traty.ai.entryClientFor
 import ru.my.traty.data.AppDatabase
 import ru.my.traty.data.AppSettings
@@ -24,7 +22,7 @@ import ru.my.traty.data.Places
 import ru.my.traty.data.PendingStatus
 import ru.my.traty.data.Recurring
 import ru.my.traty.data.SettingsRepository
-import ru.my.traty.data.debt.Debt
+import ru.my.traty.data.budget.PostSaveHintChecker
 import ru.my.traty.data.debt.DebtPaymentRemoval
 import ru.my.traty.data.debt.DebtRepository
 import ru.my.traty.data.items.ExpenseItemRepository
@@ -56,6 +54,7 @@ data class SaveResult(
     val newCategories: List<String>,
     val recurringOffers: List<Recurring> = emptyList(),
     val newSubcategories: List<String> = emptyList(),
+    val limitHint: String? = null,
 )
 
 sealed interface EntryOutcome {
@@ -80,6 +79,7 @@ class QuickEntry(
     private val zone: ZoneId = ZoneId.systemDefault(),
     /** Отладочный журнал разбора фразы. null в release: суммы и текст диктовки туда не пишутся. */
     private val debugLog: ((String) -> Unit)? = null,
+    private val postSaveHints: PostSaveHintChecker? = null,
     private val clientProvider: (AppSettings) -> LlmClient? = ::entryClientFor,
 ) {
     private val recurring = RecurringRepository(db)
@@ -133,8 +133,49 @@ class QuickEntry(
         return done
     }
 
+    /** Подготавливает черновик для экрана или чата ассистента без записи в базу. */
+    suspend fun prepareForConfirm(
+        text: String,
+        origin: EntryOrigin,
+        spokenAt: Long = System.currentTimeMillis(),
+        forcedType: EntryType? = null,
+    ): PreparedEntry {
+        val ready = buildDraft(
+            text = text,
+            origin = origin,
+            spokenAt = spokenAt,
+            allowQueue = false,
+            fallbackOnIo = true,
+            forcedType = forcedType,
+        ) as DraftPreparation.Ready
+        return PreparedEntry(ready.draft, ready.notice)
+    }
+
+    /** Перепроверяет похожие записи в базе прямо перед подтверждением. */
+    suspend fun refreshDuplicates(draft: EntryDraft, spokenAt: Long = System.currentTimeMillis()): EntryDraft =
+        draft.copy(rows = markDuplicates(draft.rows.map { it.copy(duplicate = null) }, spokenAt))
+
     /** null — сетевая ошибка при выключенной постановке в очередь ([allowQueue] = false). */
     private suspend fun processOrNull(text: String, origin: EntryOrigin, spokenAt: Long, allowQueue: Boolean): EntryOutcome? {
+        val prep = buildDraft(text, origin, spokenAt, allowQueue, fallbackOnIo = false) ?: return null
+        return when (prep) {
+            is DraftPreparation.Queued -> EntryOutcome.Queued(prep.pendingId)
+            is DraftPreparation.Ready -> {
+                prep.matchedRuleIds.forEach { db.rules().incrementHits(it) }
+                if (prep.needsConfirm) EntryOutcome.NeedsConfirm(prep.draft, prep.notice)
+                else EntryOutcome.AutoSaved(save(prep.draft), prep.draft)
+            }
+        }
+    }
+
+    private suspend fun buildDraft(
+        text: String,
+        origin: EntryOrigin,
+        spokenAt: Long,
+        allowQueue: Boolean,
+        fallbackOnIo: Boolean,
+        forcedType: EntryType? = null,
+    ): DraftPreparation? {
         val spokenDay = Instant.ofEpochMilli(spokenAt).atZone(zone).toLocalDate()
         val cats = db.categories().getActiveWithSubs().selectable()
         val rules = db.rules().getAll()
@@ -162,9 +203,15 @@ class QuickEntry(
                 notice = fallbackNotice(client, e)
                 OfflineEntryParser.parse(text, cats, spokenDay)
             } catch (e: IOException) {
-                if (!allowQueue) return null
-                val id = db.pendingPhrases().insert(PendingPhrase(text = text, createdAt = spokenAt))
-                return EntryOutcome.Queued(id)
+                if (fallbackOnIo) {
+                    forceConfirm = true
+                    notice = fallbackNotice(client, e)
+                    OfflineEntryParser.parse(text, cats, spokenDay)
+                } else {
+                    if (!allowQueue) return null
+                    val id = db.pendingPhrases().insert(PendingPhrase(text = text, createdAt = spokenAt))
+                    return DraftPreparation.Queued(id)
+                }
             } catch (e: Exception) {
                 forceConfirm = true
                 notice = fallbackNotice(client, e)
@@ -172,9 +219,10 @@ class QuickEntry(
             }
         }
 
-        debugLog?.invoke("1. фраза: «$text»; разбор ИИ=$aiParsed\n   ответ: ${describe(parsed)}")
-        val cleaned0 = withPurchaseTerms(EntryCleanup.apply(parsed, text, cats, spokenDay), text)
-        debugLog?.invoke("2. после правил приложения (склейка, список покупок): ${describe(cleaned0)}")
+        val normalized = if (!aiParsed) QuickEntryDrafting.ensureIncomeWhenForced(parsed, text, spokenDay, forcedType) else parsed
+        debugLog?.invoke("1. фраза: «$text»; разбор ИИ=$aiParsed\n   ответ: ${QuickEntryDrafting.describe(normalized)}")
+        val cleaned0 = QuickEntryDrafting.withPurchaseTerms(EntryCleanup.apply(normalized, text, cats, spokenDay), text)
+        debugLog?.invoke("2. после правил приложения (склейка, список покупок): ${QuickEntryDrafting.describe(cleaned0)}")
         // Сумму и дату от ИИ сверяем с фразой: не сходится — окно проверки вместо молчаливого сохранения
         val sanity = if (aiParsed) EntrySanity.check(cleaned0, text, spokenDay) else null
         val cleaned = sanity?.entries ?: cleaned0
@@ -186,7 +234,6 @@ class QuickEntry(
         // Ошибки распознавания речи в названии магазина: берём привычное написание из базы
         val snapped = PlaceSnap.apply(cleaned, db.expenses().distinctPlaces())
         val ruled = RuleMatcher.apply(snapped, rules, cats)
-        ruled.mapNotNull { it.matchedRule }.forEach { db.rules().incrementHits(it.id) }
 
         val rows = markDuplicates(ruled.map { EntryRow.fromParsed(it.entry, cats, spokenDay) }, spokenAt)
         val draft = if (rows.isEmpty()) emptyDraft(origin, text) else EntryDraft(rows, text, origin)
@@ -197,22 +244,7 @@ class QuickEntry(
             "4. черновик: ${rows.joinToString(" | ") { r -> "${r.amountText} ₽ ${r.category}›${r.subcategory} ${r.place} товаров=${r.items.size}" }}" +
                 "; повтор=$hasDuplicate; окно проверки=$needsConfirm; пояснение=${notice ?: "-"}",
         )
-        if (needsConfirm) return EntryOutcome.NeedsConfirm(draft, notice)
-        return EntryOutcome.AutoSaved(save(draft), draft)
-    }
-
-    /** Короткое описание разобранных трат для отладочного журнала: сумма, место, товары с ценами. */
-    private fun describe(entries: List<ParsedEntry>): String = entries.joinToString(" | ") { e ->
-        val goods = e.items.orEmpty().joinToString(", ") { "${it.name}=${it.price ?: "?"}" }
-        "${e.amount} ₽ ${e.category}›${e.subcategory ?: ""} место=${e.place ?: "-"} заметка=«${e.note ?: ""}»" +
-            (if (goods.isNotEmpty()) " товары=[$goods]" else "")
-    }
-
-    /** ИИ не заметил «в рассрочку» или «аванс за…» в фразе с одной тратой — условия берутся правилом. */
-    private fun withPurchaseTerms(entries: List<ParsedEntry>, text: String): List<ParsedEntry> {
-        val single = entries.singleOrNull() ?: return entries
-        if (single.entryType != EntryType.EXPENSE || single.part != null) return entries
-        return listOf(single.copy(part = PurchaseTermsParser.find(text)))
+        return DraftPreparation.Ready(draft, notice, needsConfirm, ruled.mapNotNull { it.matchedRule?.id })
     }
 
     /** Помечает строки, похожие на уже записанные траты тех же дней ([DuplicateCheck]). */
@@ -245,6 +277,10 @@ class QuickEntry(
         if (valid.isEmpty() && unpaidPurchases.isEmpty()) return SaveResult(SavedEntries(emptyList(), emptyList()), null, emptyList())
 
         val known = db.categories().getAllWithSubs().map { it.category.name }
+        val hasExpense = valid.any { it.type == EntryType.EXPENSE }
+        val hintSnapshot = if (hasExpense && postSaveHints != null) {
+            postSaveHints.snapshot(LocalDate.now(zone)) { settings.current().periodStartDay }
+        } else null
         val expenseIds = mutableListOf<Long>()
         val incomeIds = mutableListOf<Long>()
         val offers = mutableListOf<Recurring>()
@@ -290,7 +326,7 @@ class QuickEntry(
                     val expenseId = db.expenses().insert(expense)
                     expenseIds += expenseId
                     if (row.items.isNotEmpty()) items.replace(expenseId, row.items.map(DraftItem::toExpenseItem))
-                    val purchase = purchaseOffer(row, expense.copy(id = expenseId), day, openDebts)
+                    val purchase = QuickEntryDrafting.purchaseOffer(row, expense.copy(id = expenseId), day, openDebts)
                     // Платёж по рассрочке или кредиту — не подписка: у покупки свой график
                     if (purchase != null) purchases += purchase
                     else recurring.onExpenseSaved(expense.copy(id = expenseId), row.category, zone, row.subcategory)?.let { offers += it }
@@ -313,7 +349,7 @@ class QuickEntry(
                     amountKopecks = 0, categoryId = ids.categoryId, subcategoryId = ids.subcategoryId,
                     place = place, note = row.note.trim().ifBlank { null }, timestamp = entryTimestamp(day, zone),
                 )
-                purchaseOffer(row, unpaid, day, openDebts)?.let { purchases += it }
+                QuickEntryDrafting.purchaseOffer(row, unpaid, day, openDebts)?.let { purchases += it }
             }
         }
         purchaseOffers.add(purchases)
@@ -325,26 +361,8 @@ class QuickEntry(
         val uniqueOffers = offers.distinctBy { it.detectKey ?: it.title }
         recurringOffers.add(uniqueOffers)
         _changes.tryEmit(Unit)
-        return SaveResult(SavedEntries(expenseIds, incomeIds), ruleOffer, created, uniqueOffers, newSubcategories.distinct())
-    }
-
-    /** Вопрос про покупку частями для сохранённой траты ([expense] с id == 0 — сегодня ничего не платили). */
-    private fun purchaseOffer(row: EntryRow, expense: Expense, day: LocalDate, open: List<Debt>): PurchaseOffer? {
-        val paid = expense.id != 0L
-        val decision = PurchaseOffers.decide(row.purchase, expense.note, expense.place, open, hasPayment = paid)
-        if (decision == PurchaseDecision.None) return null
-        return PurchaseOffer(
-            expenseId = expense.id.takeIf { paid },
-            amountKopecks = if (paid) expense.amountKopecks else 0,
-            title = (decision as? PurchaseDecision.Attach)?.debt?.title
-                ?: PurchaseOffers.titleOf(expense.note, row.subcategory, expense.place),
-            place = expense.place,
-            categoryId = expense.categoryId,
-            subcategoryId = expense.subcategoryId,
-            day = day,
-            terms = row.purchase ?: PurchaseTerms(kind = PurchaseTerms.TOPUP),
-            match = (decision as? PurchaseDecision.Attach)?.debt,
-        )
+        val limitHint = postSaveHints?.checkAfterSave(hintSnapshot)
+        return SaveResult(SavedEntries(expenseIds, incomeIds), ruleOffer, created, uniqueOffers, newSubcategories.distinct(), limitHint)
     }
 
     /** Черновик из уже сохранённых записей — для «Изменить» после автосохранения. */

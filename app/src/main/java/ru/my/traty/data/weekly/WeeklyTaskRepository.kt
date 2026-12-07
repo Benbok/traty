@@ -6,21 +6,32 @@ import ru.my.traty.data.AppDatabase
 import ru.my.traty.data.DefaultCategories
 import ru.my.traty.data.ExpenseSource
 import ru.my.traty.data.ExpenseWithCategory
+import ru.my.traty.data.isPurchaseGoalEntry
 import ru.my.traty.data.recurring.RecurringSummary
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
-/** Траты, по которым считаются задания: без сверки, подписок и платежей по рассрочкам (их неделей не сократить). */
-fun List<ExpenseWithCategory>.toTaskSpends(zone: ZoneId): List<TaskSpend> =
-    filter { it.expense.source != ExpenseSource.RECONCILE && it.expense.source != ExpenseSource.RECURRING && it.expense.source != ExpenseSource.DEBT }
-        .map { TaskSpend(it.expense.categoryId, it.expense.amountKopecks, Instant.ofEpochMilli(it.expense.timestamp).atZone(zone).toLocalDate()) }
+/** Траты, по которым считаются задания: без сверки, подписок, платежей по рассрочкам, накоплений и отменённых целей. */
+fun List<ExpenseWithCategory>.toTaskSpends(zone: ZoneId, excludedIds: Set<Long> = emptySet()): List<TaskSpend> =
+    filter {
+        it.expense.source != ExpenseSource.RECONCILE &&
+            it.expense.source != ExpenseSource.RECURRING &&
+            it.expense.source != ExpenseSource.DEBT &&
+            !it.expense.isPurchaseGoalEntry &&
+            it.expense.id !in excludedIds
+    }.map { TaskSpend(it.expense.categoryId, it.expense.amountKopecks, Instant.ofEpochMilli(it.expense.timestamp).atZone(zone).toLocalDate()) }
+
+/** Результат создания недельной задачи из ассистента: [created] = false при повторном подтверждении. */
+data class WeeklyTaskSaveResult(val task: WeeklyTask, val created: Boolean)
 
 /** Задания на неделю: создание по понедельникам, замена, свои задания и отметки. */
 class WeeklyTaskRepository(private val db: AppDatabase, private val zone: ZoneId = ZoneId.systemDefault()) {
     private val dao = db.weeklyTasks()
 
     fun observeAll(): Flow<List<WeeklyTask>> = dao.observeAll()
+
+    suspend fun getAll(): List<WeeklyTask> = dao.getAll()
 
     /**
      * Если на неделю [today] заданий ещё не было, предлагает их по истории трат.
@@ -57,6 +68,20 @@ class WeeklyTaskRepository(private val db: AppDatabase, private val zone: ZoneId
     suspend fun setChecked(task: WeeklyTask, checked: Boolean) = dao.update(task.copy(checked = checked))
 
     suspend fun add(task: WeeklyTask) = dao.insert(task.copy(custom = true, createdAt = System.currentTimeMillis()))
+
+    /**
+     * Создаёт задачу из подтверждения ассистента или возвращает уже созданную за ту же неделю,
+     * если пользователь подтверждает повторно.
+     */
+    suspend fun createOrGetAssistantTask(task: WeeklyTask): WeeklyTaskSaveResult = db.withTransaction {
+        val existing = dao.getWeek(task.weekStart).firstOrNull {
+            it.active && it.type == task.type && it.categoryId == task.categoryId
+        }
+        if (existing != null) return@withTransaction WeeklyTaskSaveResult(existing, created = false)
+        val toSave = task.copy(custom = true, active = true, createdAt = System.currentTimeMillis())
+        val id = dao.insert(toSave)
+        WeeklyTaskSaveResult(toSave.copy(id = id), created = true)
+    }
 
     private class Inputs(val history: List<TaskSpend>, val categories: List<TaskCategory>, val subscriptions: SubscriptionsSummary)
 

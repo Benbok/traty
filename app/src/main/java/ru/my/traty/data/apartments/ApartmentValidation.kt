@@ -43,6 +43,20 @@ object ApartmentValidation {
                 require(registers[r.registerId]?.meterId == sub.meterId && r.measuredAt <= sub.submittedAt) { "Проверьте выбранные показания и дату передачи" }
             }
         }
+        require(s.utilityTrendLinks.distinct().size == s.utilityTrendLinks.size)
+        s.utilityTrendLinks.groupBy { Triple(it.apartmentId, it.billKey, it.chargeKey) }.forEach { (key, links) ->
+            require(key.second.isNotBlank() && key.third.isNotBlank())
+            val linkedMeters = links.map { link ->
+                val register = requireNotNull(registers[link.registerId])
+                requireNotNull(meters[register.meterId]).also { require(it.apartmentId == key.first) }
+            }
+            require(trendResource(linkedMeters) != null)
+        }
+        require(s.utilityTrendInputs.distinctBy { listOf(it.apartmentId, it.billKey, it.chargeKey, it.month) }.size == s.utilityTrendInputs.size)
+        s.utilityTrendInputs.forEach { input ->
+            require(input.apartmentId in apartments)
+            validateTrendMonth(input)
+        }
         require(s.submissionReadings.distinct().size == s.submissionReadings.size && s.submissionReadings.all { it.submissionId in submissions && it.readingId in readings }) { "Нарушены связи передачи показаний" }
     }
 }

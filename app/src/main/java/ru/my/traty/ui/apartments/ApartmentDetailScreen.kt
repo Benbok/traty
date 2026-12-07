@@ -17,15 +17,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.withTimeoutOrNull
 import ru.my.traty.data.ExpenseWithCategory
 import ru.my.traty.data.apartments.*
-import ru.my.traty.data.sameName
 import ru.my.traty.ui.designsystem.components.*
 import ru.my.traty.ui.designsystem.theme.TratyTheme
 import java.time.YearMonth
-import kotlin.time.Duration.Companion.seconds
 
 private enum class ApartmentDetailTab(val title: String) {
     METERS("Счётчики"),
@@ -70,10 +66,13 @@ fun ApartmentDetailScreen(
     }
 
     var selectedTab by rememberSaveable(apartmentId) { mutableStateOf(ApartmentDetailTab.METERS) }
+    var expandedMeterGroups by rememberSaveable(apartmentId) { mutableStateOf(emptyList<String>()) }
     var editingMeter by remember { mutableStateOf<Meter?>(null) }
     var editApartment by rememberSaveable(apartmentId) { mutableStateOf(false) }
     var serviceDraft by remember { mutableStateOf<UtilityServiceDraft?>(null) }
     var legacyDraft by remember { mutableStateOf<UtilityBillDraft?>(null) }
+    var trendBillTitle by rememberSaveable(apartmentId) { mutableStateOf<String?>(null) }
+    var trendChargeName by rememberSaveable(apartmentId) { mutableStateOf<String?>(null) }
     var payment by remember { mutableStateOf<Pair<UtilityBillDetails, List<ExpenseWithCategory>>?>(null) }
     var confirmation by remember { mutableStateOf<Pair<UtilityBillDetails, Boolean>?>(null) }
     var deletingTemplate by remember { mutableStateOf<UtilityTemplate?>(null) }
@@ -88,6 +87,16 @@ fun ApartmentDetailScreen(
     }
     if (editApartment && apartment != null) {
         ApartmentEditorScreen(apartment, viewModel<ApartmentsViewModel>(key = "edit-apartment-$apartmentId")) { editApartment = false }
+        return
+    }
+
+    val historyTitle = trendBillTitle
+    val historyCharge = trendChargeName
+    if (historyTitle != null && historyCharge != null) {
+        UtilityTrendScreen(apartmentId, UtilityTrendTarget(historyTitle, historyCharge), onBack = {
+            trendBillTitle = null
+            trendChargeName = null
+        })
         return
     }
 
@@ -135,7 +144,23 @@ fun ApartmentDetailScreen(
         }
         when (selectedTab) {
             ApartmentDetailTab.METERS -> apartmentMetersTab(
-                meters, s, submissionsByMeter, month, vm, apartment != null, addMeter, onOpenMeter, { editingMeter = it },
+                meters = meters,
+                snapshot = s,
+                submissionsByMeter = submissionsByMeter,
+                month = month,
+                vm = vm,
+                hasApartment = apartment != null,
+                expandedGroups = expandedMeterGroups.toSet(),
+                onToggleGroup = { key ->
+                    expandedMeterGroups = if (key in expandedMeterGroups) {
+                        expandedMeterGroups - key
+                    } else {
+                        expandedMeterGroups + key
+                    }
+                },
+                addMeter = addMeter,
+                onOpenMeter = onOpenMeter,
+                onEditMeter = { editingMeter = it },
             )
             ApartmentDetailTab.PAYMENTS -> utilityPaymentsTab(
                 apartmentId = apartmentId,
@@ -145,6 +170,10 @@ fun ApartmentDetailScreen(
                 onAddService = addService,
                 onEditService = { serviceDraft = it },
                 onEditLegacyBill = { legacyDraft = it },
+                onOpenTrend = {
+                    trendBillTitle = it.billTitle
+                    trendChargeName = it.chargeName
+                },
                 onPay = { bill -> billsVm.loadPayments(bill.bill.id) { payment = bill to it } },
                 onUnlink = { bill -> confirmation = bill to false },
                 onDeleteBill = { bill -> confirmation = bill to true },
@@ -178,43 +207,6 @@ fun ApartmentDetailScreen(
         sharePreview = sharePreview,
         onDismissShare = { sharePreview = false },
     )
-}
-
-@Composable
-private fun UtilitySavedSnackbar(
-    snackbar: SnackbarHostState,
-    billsVm: UtilityBillsViewModel,
-    allBills: List<UtilityBillDetails>?,
-    templates: List<UtilityTemplate>,
-    onEdit: (UtilityServiceDraft) -> Unit,
-) {
-    LaunchedEffect(billsVm.snackbarMessage) {
-        val msg = billsVm.snackbarMessage ?: return@LaunchedEffect
-        val editId = billsVm.lastSavedBillId
-        val result = try {
-            withTimeoutOrNull(4.seconds) {
-                snackbar.showSnackbar(
-                    message = msg,
-                    actionLabel = if (editId != null) "Изменить" else null,
-                    withDismissAction = editId == null,
-                    duration = SnackbarDuration.Short,
-                )
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
-        }
-        if (result == SnackbarResult.ActionPerformed && editId != null) {
-            val found = allBills?.firstOrNull { it.bill.id == editId }
-            if (found != null) {
-                val tpl = templates.firstOrNull { sameName(it.name, found.bill.title) }
-                onEdit(UtilityServiceDraft.fromEntered(found, tpl))
-            }
-        }
-        billsVm.lastSavedBillId = null
-        billsVm.snackbarMessage = null
-    }
 }
 
 private fun apartmentDetailMonthStatus(
@@ -280,6 +272,8 @@ private fun LazyListScope.apartmentMetersTab(
     month: YearMonth,
     vm: ApartmentDetailViewModel,
     hasApartment: Boolean,
+    expandedGroups: Set<String>,
+    onToggleGroup: (String) -> Unit,
     addMeter: () -> Unit,
     onOpenMeter: (Long) -> Unit,
     onEditMeter: (Meter) -> Unit,
@@ -295,9 +289,19 @@ private fun LazyListScope.apartmentMetersTab(
     ResourceType.entries.forEach { resource ->
         val group = meters.filter { it.resource == resource.name && !it.archived }
         if (group.isNotEmpty()) {
-            item(key = "res-title-${resource.name}") { HousingSectionTitle(resource.title) }
-            items(group, key = { it.id }) { meter ->
-                MeterSummaryCard(meter, snapshot, submissionsByMeter[meter.id], month, onOpen = { onOpenMeter(meter.id) }) {
+            val key = resource.name
+            item(key = "res-group-$key") {
+                MeterGroupCard(
+                    title = resource.title,
+                    resource = resource,
+                    meters = group,
+                    snapshot = snapshot,
+                    submissionsByMeter = submissionsByMeter,
+                    month = month,
+                    expanded = key in expandedGroups,
+                    onToggle = { onToggleGroup(key) },
+                    onOpenMeter = onOpenMeter,
+                ) { meter ->
                     MeterActions(meter, vm) { onEditMeter(meter) }
                 }
             }
@@ -305,9 +309,19 @@ private fun LazyListScope.apartmentMetersTab(
     }
     val archived = meters.filter { it.archived }
     if (archived.isNotEmpty()) {
-        item(key = "res-title-archived") { HousingSectionTitle("Архивные приборы") }
-        items(archived, key = { it.id }) { meter ->
-            MeterSummaryCard(meter, snapshot, submissionsByMeter[meter.id], month, onOpen = { onOpenMeter(meter.id) }) {
+        val archivedKey = "ARCHIVED"
+        item(key = "res-group-$archivedKey") {
+            MeterGroupCard(
+                title = "Архивные приборы",
+                resource = null,
+                meters = archived,
+                snapshot = snapshot,
+                submissionsByMeter = submissionsByMeter,
+                month = month,
+                expanded = archivedKey in expandedGroups,
+                onToggle = { onToggleGroup(archivedKey) },
+                onOpenMeter = onOpenMeter,
+            ) { meter ->
                 MeterActions(meter, vm) { onEditMeter(meter) }
             }
         }

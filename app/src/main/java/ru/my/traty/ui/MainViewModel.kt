@@ -34,12 +34,9 @@ import ru.my.traty.capture.summary
 import ru.my.traty.data.PendingPhrase
 import ru.my.traty.data.VoiceEngine
 import ru.my.traty.speech.ModelState
-import ru.my.traty.backup.CsvBackup
-import ru.my.traty.backup.CsvImporter
 import ru.my.traty.data.AppSettings
 import ru.my.traty.data.CategoryWithSubs
 import ru.my.traty.data.Expense
-import ru.my.traty.data.ExpenseSource
 import ru.my.traty.data.ExpenseWithCategory
 import ru.my.traty.data.debt.Debt
 import ru.my.traty.data.debt.RemovedPayment
@@ -48,6 +45,9 @@ import ru.my.traty.data.isUserEditable
 import ru.my.traty.data.Rule
 import ru.my.traty.data.RuleWithNames
 import ru.my.traty.ui.home.EditFields
+import ru.my.traty.ui.home.exportCsvToUri
+import ru.my.traty.ui.home.importCsvFromUri
+import ru.my.traty.ui.home.saveUpdatedExpense
 import ru.my.traty.data.selectable
 import ru.my.traty.data.insights.Observation
 import ru.my.traty.data.insights.ObservationExplainer
@@ -59,7 +59,6 @@ import ru.my.traty.ui.budget.totalLimitFlow
 import ru.my.traty.ui.labels.expenseLabelsFlow
 import java.time.LocalDate
 import java.time.ZoneId
-import kotlin.math.roundToLong
 
 /** Последний автосохранённый ввод: по нему работает «Изменить» в снекбаре. */
 data class LastSaved(val saved: SavedEntries, val rawText: String, val origin: EntryOrigin)
@@ -250,7 +249,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 is EntryOutcome.AutoSaved -> {
                     lastSaved = LastSaved(outcome.result.saved, phrase, EntryOrigin.VOICE)
                     ruleOffer = outcome.result.ruleOffer
-                    message = "Сохранено ${outcome.result.saved.count}"
+                    message = listOfNotNull("Сохранено ${outcome.result.saved.count}", outcome.result.limitHint).joinToString(". ")
                 }
                 is EntryOutcome.NeedsConfirm -> {
                     confirmPendingId = null
@@ -316,6 +315,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (e.isUserEditable) {
             // Удалили единственный платёж покупки частями — уходит и покупка, иначе следующий аванс сочли бы доплатой
             removedPayment = c.debtRemoval.delete(e)
+            c.quickEntry.notifyChanged()
             deletedForUndo = e
             message = "Трата удалена"
         }
@@ -326,7 +326,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         deletedForUndo = null
         val removed = removedPayment
         removedPayment = null
-        viewModelScope.launch { if (removed != null) c.debtRemoval.restore(removed) else c.db.expenses().insert(e) }
+        viewModelScope.launch {
+            if (removed != null) c.debtRemoval.restore(removed) else c.db.expenses().insert(e)
+            c.quickEntry.notifyChanged()
+        }
     }
 
     fun clearDeletedForUndo() { deletedForUndo = null }
@@ -358,23 +361,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val day = runCatching { LocalDate.parse(fields.dateText.trim()) }.getOrNull()
         if (day == null) { message = "Некорректная дата"; return }
         viewModelScope.launch {
-            val place = ru.my.traty.data.Places.canonical(fields.place, c.db.expenses().distinctPlaces())
-            val ids = c.categories.resolveForSave(
-                categoryName = fields.category,
-                newCategoryEmoji = null,
-                subcategoryName = fields.subcategory.ifBlank { null },
-            )
-            val updated = e.copy(
-                amountKopecks = (amount * 100).roundToLong(),
-                categoryId = ids.categoryId,
-                subcategoryId = ids.subcategoryId,
-                place = place,
-                note = fields.note.trim().ifBlank { null },
-                timestamp = ru.my.traty.data.entryTimestamp(day, zone),
-            )
-            c.db.expenses().update(updated)
+            val resultMessage = saveUpdatedExpense(c, e, fields, zone, settings.value.periodStartDay)
             editing = null
-            message = "Трата обновлена"
+            message = resultMessage
         }
     }
 
@@ -436,14 +425,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Ошибка записи (нет места, файл удалён, облачная папка недоступна) показывается сообщением, а не роняет приложение. */
     fun exportCsv(uri: Uri) = viewModelScope.launch {
         message = try {
-            val all = c.db.expenses().getAllWithCategory()
-            val incomes = c.db.incomes().getAll()
-            withContext(Dispatchers.IO) {
-                val out = getApplication<Application>().contentResolver.openOutputStream(uri)
-                    ?: throw IllegalStateException("не удалось открыть файл")
-                out.bufferedWriter(Charsets.UTF_8).use { w -> CsvBackup.write(all, incomes, zone, w) }
-            }
-            "Экспортировано записей: ${all.size + incomes.size}"
+            exportCsvToUri(getApplication(), c, uri, zone)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -454,19 +436,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Восстановление из CSV (своего экспорта или пересохранённого в Excel). Уже существующие траты пропускаются. */
     fun importCsv(uri: Uri) = viewModelScope.launch {
         message = try {
-            val text = withContext(Dispatchers.IO) {
-                getApplication<Application>().contentResolver.openInputStream(uri)?.use(CsvBackup::readLimited)
-                    ?.let(CsvBackup::decode)
-            } ?: throw IllegalStateException("не удалось открыть файл")
-            val r = CsvImporter(c.db, c.categories).import(CsvBackup.parse(text, zone))
-            buildString {
-                append("Импортировано: ${r.imported}, пропущено дублей: ${r.duplicates}")
-                if (r.badLines.isNotEmpty()) {
-                    append(", строки с ошибками: ")
-                    append(r.badLines.take(10).joinToString())
-                    if (r.badLines.size > 10) append("…")
-                }
-            }
+            importCsvFromUri(getApplication(), c, uri, zone)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

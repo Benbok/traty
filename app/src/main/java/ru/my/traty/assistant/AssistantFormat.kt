@@ -18,7 +18,10 @@ internal fun totals(rows: List<ExpenseWithCategory>): List<CategoryTotal> =
     rows.groupBy { it.expense.categoryId }.map { (id, v) -> CategoryTotal(id, v.first().categoryName, v.first().categoryEmoji, v.sumOf { it.expense.amountKopecks }) }
 
 internal fun incomesIn(ctx: AssistantContext, from: LocalDate, to: LocalDate) = ctx.incomes.filter {
-    it.origin != IncomeOrigin.RECONCILE && day(it.timestamp, ctx.zone).let { d -> !d.isBefore(from) && !d.isAfter(to) }
+    it.origin != IncomeOrigin.RECONCILE &&
+        it.origin != IncomeOrigin.PURCHASE_CANCELLATION_REFUND &&
+        it.id !in ctx.cancelledIncomeIds &&
+        day(it.timestamp, ctx.zone).let { d -> !d.isBefore(from) && !d.isAfter(to) }
 }
 
 /** Заметка и место — слова самого пользователя: в одну строку и не длиннее [MAX_TEXT], чтобы они не вышли за рамки факта. */

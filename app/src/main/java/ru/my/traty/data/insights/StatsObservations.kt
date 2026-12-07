@@ -118,12 +118,32 @@ internal object StatsObservations {
         )
     }
 
+    internal fun categoryGrowths(
+        current: List<ExpenseWithCategory>,
+        previous: List<ExpenseWithCategory>,
+        currentWindow: ClosedRange<LocalDate>,
+        previousWindow: ClosedRange<LocalDate>,
+        zone: ZoneId,
+    ): List<CategoryGrowth> {
+        val currentRows = spendingByDay(current, currentWindow, zone).values.flatten()
+        val previousRows = spendingByDay(previous, previousWindow, zone).values.flatten()
+        if (currentRows.isEmpty() || previousRows.isEmpty()) return emptyList()
+        return categoryGrowthsFor(currentRows, previousRows, currentWindow, previousWindow)
+    }
+
     private fun largestGrowth(
         current: List<ExpenseWithCategory>,
         previous: List<ExpenseWithCategory>,
         currentWindow: ClosedRange<LocalDate>,
         previousWindow: ClosedRange<LocalDate>,
-    ): CategoryGrowth? {
+    ): CategoryGrowth? = categoryGrowthsFor(current, previous, currentWindow, previousWindow).firstOrNull()
+
+    private fun categoryGrowthsFor(
+        current: List<ExpenseWithCategory>,
+        previous: List<ExpenseWithCategory>,
+        currentWindow: ClosedRange<LocalDate>,
+        previousWindow: ClosedRange<LocalDate>,
+    ): List<CategoryGrowth> {
         val previousByCategory = previous.groupBy { it.expense.categoryId }
         return current.groupBy { it.expense.categoryId }.mapNotNull { (id, rows) ->
             val earlier = previousByCategory[id] ?: return@mapNotNull null
@@ -146,7 +166,7 @@ internal object StatsObservations {
                 previousCount = earlier.size,
                 currentAmountWithoutLargest = (currentAmount - largest).takeIf { largest >= difference },
             )
-        }.maxWithOrNull(compareBy<CategoryGrowth> { it.difference }.thenByDescending { it.categoryId })
+        }.sortedWith(compareByDescending<CategoryGrowth> { it.difference }.thenBy { it.categoryId })
     }
 
     private fun List<ExpenseWithCategory>.total(): Long = sumOf { it.expense.amountKopecks }
