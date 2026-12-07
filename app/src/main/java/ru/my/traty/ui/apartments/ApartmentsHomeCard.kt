@@ -28,12 +28,15 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import ru.my.traty.R
 import ru.my.traty.TratyApp
-import ru.my.traty.data.apartments.buildUtilityMonthlySummary
+import ru.my.traty.data.apartments.UtilityCycle
+import ru.my.traty.data.apartments.selectApartmentUtilitySummary
 import ru.my.traty.data.apartments.utilityMeterSummary
 import ru.my.traty.ui.designsystem.components.TratyCard
 import ru.my.traty.ui.designsystem.components.TratyIllustrationBadge
 import ru.my.traty.ui.designsystem.theme.TratyTheme
+import ru.my.traty.ui.formatMonth
 import ru.my.traty.ui.formatRub
+import java.time.LocalDate
 import java.time.YearMonth
 
 internal data class ApartmentsHomeSummary(
@@ -41,8 +44,11 @@ internal data class ApartmentsHomeSummary(
     val singleName: String? = null,
     val missingMeters: Int = 0,
     val totalMeters: Int = 0,
+    val metersEarlyWindow: Boolean = false,
     val unpaidKopecks: Long = 0L,
+    val unpaidMonth: YearMonth? = null,
     val pendingServices: Int = 0,
+    val pendingMonth: YearMonth? = null,
 )
 
 internal class ApartmentsHomeViewModel(app: Application) : AndroidViewModel(app) {
@@ -55,29 +61,43 @@ internal class ApartmentsHomeViewModel(app: Application) : AndroidViewModel(app)
     ) { snapshot, allBills, allTemplates ->
         val active = snapshot.apartments.filterNot { it.archived }
         if (active.isEmpty()) return@combine ApartmentsHomeSummary()
-        val month = YearMonth.now().utilityKey()
+        val today = LocalDate.now()
+        val currentMonth = YearMonth.from(today)
+        val month = currentMonth.utilityKey()
         val activeIds = active.map { it.id }.toSet()
         val meters = utilityMeterSummary(snapshot, month = month).filter { it.meter.apartmentId in activeIds }
         val billsByApt = allBills.groupBy { it.bill.apartmentId }
         val templatesByApt = allTemplates.groupBy { it.apartmentId }
         var unpaid = 0L
         var pending = 0
+        val unpaidMonths = mutableSetOf<YearMonth>()
+        val pendingMonths = mutableSetOf<YearMonth>()
         active.forEach { apt ->
-            val monthSummary = buildUtilityMonthlySummary(
+            val selected = selectApartmentUtilitySummary(
                 billsByApt[apt.id].orEmpty(),
                 templatesByApt[apt.id].orEmpty(),
-                month,
+                today,
             )
-            unpaid += (monthSummary.totalAccruedKopecks - monthSummary.totalPaidKopecks).coerceAtLeast(0L)
-            pending += monthSummary.pendingTemplateCount
+            val aptUnpaid = (selected.summary.totalAccruedKopecks - selected.summary.totalPaidKopecks).coerceAtLeast(0L)
+            if (aptUnpaid > 0L) {
+                unpaid += aptUnpaid
+                unpaidMonths += selected.month
+            }
+            if (selected.summary.pendingTemplateCount > 0) {
+                pending += selected.summary.pendingTemplateCount
+                pendingMonths += selected.month
+            }
         }
         ApartmentsHomeSummary(
             activeCount = active.size,
             singleName = active.singleOrNull()?.name,
             missingMeters = meters.count { it.missingCodes.isNotEmpty() },
             totalMeters = meters.size,
+            metersEarlyWindow = today.dayOfMonth < UtilityCycle.METER_REMINDER_START_DAY,
             unpaidKopecks = unpaid,
+            unpaidMonth = unpaidMonths.singleOrNull()?.takeIf { it != currentMonth },
             pendingServices = pending,
+            pendingMonth = pendingMonths.singleOrNull()?.takeIf { it != currentMonth },
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ApartmentsHomeSummary())
 }
@@ -94,12 +114,23 @@ internal fun ApartmentsHomeCard(
     val title = ui.singleName?.let { "Квартира · $it" } ?: "Квартиры · ${ui.activeCount}"
     val parts = buildList {
         if (ui.totalMeters > 0) {
-            add(if (ui.missingMeters == 0) "Показания переданы" else "Передать показания: ${ui.missingMeters}")
+            add(
+                when {
+                    ui.missingMeters == 0 -> "Показания переданы"
+                    ui.metersEarlyWindow -> "Показания с ${UtilityCycle.METER_REMINDER_START_DAY} числа"
+                    else -> "Передать показания: ${ui.missingMeters}"
+                },
+            )
         }
-        if (ui.unpaidKopecks > 0L) add("К оплате ${formatRub(ui.unpaidKopecks)}")
-        else if (ui.pendingServices > 0) add("Ждут начислений: ${ui.pendingServices}")
+        if (ui.unpaidKopecks > 0L) {
+            val suffix = ui.unpaidMonth?.let { " за ${formatMonth(it)}" }.orEmpty()
+            add("К оплате$suffix: ${formatRub(ui.unpaidKopecks)}")
+        } else if (ui.pendingServices > 0) {
+            val suffix = ui.pendingMonth?.let { " за ${formatMonth(it)}" }.orEmpty()
+            add("Ждут начислений$suffix: ${ui.pendingServices}")
+        }
     }
-    val hasAttention = ui.missingMeters > 0 || ui.unpaidKopecks > 0L
+    val hasAttention = (!ui.metersEarlyWindow && ui.missingMeters > 0) || ui.unpaidKopecks > 0L
 
     TratyCard(modifier.fillMaxWidth(), onClick = onOpen) {
         Row(

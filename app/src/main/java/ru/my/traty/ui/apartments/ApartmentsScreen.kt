@@ -25,9 +25,13 @@ fun ApartmentsRoute(onBack: () -> Unit) {
     var apartment by rememberSaveable { mutableStateOf<Long?>(null) }
     var meter by rememberSaveable { mutableStateOf<Long?>(null) }
     var resource by rememberSaveable { mutableStateOf<String?>(null) }
+    var monthApartmentId by rememberSaveable { mutableStateOf<Long?>(null) }
     var selectedMonth by rememberSaveable { mutableStateOf(YearMonth.now().toString()) }
     val month = YearMonth.parse(selectedMonth)
-    val changeMonth: (YearMonth) -> Unit = { selectedMonth = it.toString() }
+    val changeMonth: (Long, YearMonth) -> Unit = { aptId, newMonth ->
+        monthApartmentId = aptId
+        selectedMonth = newMonth.toString()
+    }
     val apartmentId = apartment
     val meterId = meter
     val resourceName = resource
@@ -35,7 +39,16 @@ fun ApartmentsRoute(onBack: () -> Unit) {
         meterId != null -> MeterDetailScreen(meterId, { meter = null })
         apartmentId != null && resourceName != null -> ResourceDetailScreen(apartmentId, ResourceType.valueOf(resourceName), { resource = null }, onOpenMeter = { meter = it })
         apartmentId != null -> ApartmentDetailScreen(
-            apartmentId, { apartment = null }, { meter = it }, { resource = it.name }, month, changeMonth,
+            apartmentId = apartmentId,
+            onBack = {
+                apartment = null
+                monthApartmentId = null
+            },
+            onOpenMeter = { meter = it },
+            onOpenResource = { resource = it.name },
+            month = month,
+            monthAutoResolved = monthApartmentId == apartmentId,
+            onMonthChange = { changeMonth(apartmentId, it) },
         )
         else -> ApartmentsScreen({ apartment = it }, onBack)
     }
@@ -102,7 +115,7 @@ fun ApartmentsScreen(
                 meterCount = meters.size,
                 resources = ResourceType.entries.filter { r -> meters.any { it.resource == r.name } },
                 submissions = submissionsByApartment[a.id].orEmpty(),
-                utilitySummary = utilityByApartment[a.id],
+                utility = utilityByApartment[a.id],
                 onOpen = { onOpenApartment(a.id) },
             ) { ApartmentActions(a, vm) { editing = a } }
         }

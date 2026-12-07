@@ -1,17 +1,22 @@
 package ru.my.traty.ui.apartments
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import ru.my.traty.data.apartments.*
 import ru.my.traty.ui.designsystem.components.*
 import ru.my.traty.ui.designsystem.theme.TratyTheme
@@ -142,26 +147,74 @@ private fun UtilityEnteredServiceCard(
 ) {
     val details = item.details
     val paid = details.payment != null
+    val unpaid = !paid && details.totalKopecks > 0L
     val noteText = details.bill.note?.takeIf { it.isNotBlank() } ?: item.template?.note?.takeIf { it.isNotBlank() }
-    TratyCard(Modifier.fillMaxWidth(), onClick = if (ready) onEdit else null) {
+    val backgroundColor = if (unpaid) TratyTheme.colors.expenseContainer else TratyTheme.colors.surface
+    val border = if (unpaid) null else BorderStroke(1.dp, TratyTheme.colors.borderSubtle)
+    val amountColor = when {
+        unpaid -> TratyTheme.colors.expense
+        paid -> TratyTheme.colors.primary
+        else -> TratyTheme.colors.onSurfaceVariant
+    }
+
+    TratyCard(
+        modifier = Modifier.fillMaxWidth(),
+        backgroundColor = backgroundColor,
+        border = border,
+        onClick = if (ready) onEdit else null,
+    ) {
         Column(
             Modifier.padding(TratyTheme.spacing.md),
             verticalArrangement = Arrangement.spacedBy(TratyTheme.spacing.sm),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TratyIllustrationBadge(
+                    illustration = utilityServiceIllustration(details.bill.title, noteText),
+                    size = 44.dp,
+                )
+                Spacer(Modifier.width(TratyTheme.spacing.sm))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TratyTheme.spacing.xxs)) {
-                    Text(details.bill.title, style = TratyTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = details.bill.title,
+                        style = TratyTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = TratyTheme.colors.onSurface,
+                    )
+                    Text(
+                        text = formatRub(details.totalKopecks),
+                        style = TratyTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                        color = amountColor,
+                    )
                     if (!noteText.isNullOrBlank()) {
-                        Text(noteText, style = TratyTheme.typography.bodySmall, color = TratyTheme.colors.onSurfaceVariant)
+                        Text(
+                            text = noteText,
+                            style = TratyTheme.typography.bodySmall,
+                            color = TratyTheme.colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
-                Spacer(Modifier.width(TratyTheme.spacing.sm))
-                Text(
-                    formatRub(details.totalKopecks),
-                    style = TratyTheme.typography.largeAmount.copy(fontFeatureSettings = "tnum"),
-                    fontWeight = FontWeight.SemiBold,
-                    color = TratyTheme.colors.onSurface,
-                )
+                if (paid) {
+                    TratyIconButton(
+                        icon = Icons.Filled.Check,
+                        contentDescription = "Оплачено · отвязать платёж для ${details.bill.title}",
+                        onClick = onUnlink,
+                        enabled = ready,
+                        tint = TratyTheme.colors.primary,
+                        containerColor = TratyTheme.colors.primaryContainer,
+                    )
+                } else if (details.totalKopecks > 0L) {
+                    TratyIconButton(
+                        icon = Icons.Filled.Payments,
+                        contentDescription = "Оплатить ${details.bill.title}",
+                        onClick = onPay,
+                        enabled = ready,
+                        tint = TratyTheme.colors.expense,
+                        containerColor = TratyTheme.colors.surface,
+                    )
+                }
                 HousingMenu(
                     description = "Действия с начислением ${details.bill.title}",
                     onEdit = onEdit,
@@ -175,22 +228,6 @@ private fun UtilityEnteredServiceCard(
                         Text(charge.name, style = TratyTheme.typography.bodySmall, color = TratyTheme.colors.onSurfaceVariant)
                         Text(formatRub(charge.amountKopecks), style = TratyTheme.typography.bodySmall)
                     }
-                }
-            }
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                HousingStatusBadge(
-                    text = utilityPaymentLabel(details),
-                    tone = if (paid) HousingBadgeTone.POSITIVE else HousingBadgeTone.NEUTRAL,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (paid) {
-                    TratyTextButton(onClick = onUnlink, enabled = ready) { Text("Отвязать") }
-                } else if (details.totalKopecks > 0L) {
-                    TratyTextButton(onClick = onPay, enabled = ready) { Text("Оплатить") }
                 }
             }
         }
@@ -210,6 +247,11 @@ private fun UtilityPendingTemplateCard(
             Modifier.fillMaxWidth().padding(TratyTheme.spacing.md),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            TratyIllustrationBadge(
+                illustration = utilityServiceIllustration(entry.template.name, entry.template.note),
+                size = 44.dp,
+            )
+            Spacer(Modifier.width(TratyTheme.spacing.sm))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TratyTheme.spacing.xxs)) {
                 Text(entry.template.name, style = TratyTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
                 entry.template.note?.takeIf { it.isNotBlank() }?.let {

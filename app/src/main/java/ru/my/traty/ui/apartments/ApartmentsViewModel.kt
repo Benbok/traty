@@ -6,10 +6,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import ru.my.traty.TratyApp
+import ru.my.traty.data.apartments.ActiveUtilitySummary
 import ru.my.traty.data.apartments.Apartment
-import ru.my.traty.data.apartments.UtilityMonthSummary
-import ru.my.traty.data.apartments.buildUtilityMonthlySummary
-import java.time.YearMonth
+import ru.my.traty.data.apartments.selectApartmentUtilitySummary
 
 class ApartmentsViewModel(app: Application) : HousingViewModel(app) {
     private val billsRepo = (app as TratyApp).container.utilityBills
@@ -18,14 +17,13 @@ class ApartmentsViewModel(app: Application) : HousingViewModel(app) {
         billsRepo.observeAll(),
         billsRepo.observeAllTemplates(),
     ) { allBills, allTemplates ->
-        val month = YearMonth.now().utilityKey()
         val billsByApt = allBills.groupBy { it.bill.apartmentId }
         val templatesByApt = allTemplates.groupBy { it.apartmentId }
         val ids = billsByApt.keys + templatesByApt.keys
         ids.associateWith { id ->
-            buildUtilityMonthlySummary(billsByApt[id].orEmpty(), templatesByApt[id].orEmpty(), month)
+            selectApartmentUtilitySummary(billsByApt[id].orEmpty(), templatesByApt[id].orEmpty())
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap<Long, UtilityMonthSummary>())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap<Long, ActiveUtilitySummary>())
 
     fun save(value: Apartment, onSaved: () -> Unit) = change(onSaved) { repo.saveApartment(value) }
 }

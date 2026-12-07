@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -14,11 +16,14 @@ import ru.my.traty.data.ExpenseWithCategory
 import ru.my.traty.data.apartments.UtilityBill
 import ru.my.traty.data.apartments.UtilityBillDetails
 import ru.my.traty.data.apartments.UtilityCharge
+import ru.my.traty.data.apartments.UtilityTemplate
 import ru.my.traty.ui.AmountInput
 import ru.my.traty.ui.designsystem.components.TratyAmountTextField
+import ru.my.traty.ui.designsystem.components.TratyIconButton
 import ru.my.traty.ui.designsystem.components.TratyTextButton
 import ru.my.traty.ui.designsystem.theme.TratyTheme
 import ru.my.traty.ui.formatRub
+import ru.my.traty.ui.home.DatePickerModal
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -82,6 +87,7 @@ internal fun UtilityPaymentDialog(
     val today = LocalDate.now()
     var dateText by rememberSaveable { mutableStateOf(HousingDates.format(today)) }
     var dateError by rememberSaveable { mutableStateOf<String?>(null) }
+    var choosingDate by rememberSaveable { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = { if (!vm.busy) onDismiss() },
         containerColor = TratyTheme.colors.surface,
@@ -93,7 +99,21 @@ internal fun UtilityPaymentDialog(
                     style = TratyTheme.typography.bodySmall,
                     color = TratyTheme.colors.onSurfaceVariant,
                 )
-                HousingField(dateText, "Дата оплаты (дд.мм.гггг)") { dateText = it; dateError = null }
+                HousingField(
+                    value = dateText,
+                    label = "Дата оплаты (дд.мм.гггг)",
+                    trailingIcon = {
+                        TratyIconButton(
+                            icon = Icons.Filled.DateRange,
+                            contentDescription = "Выбрать дату оплаты",
+                            onClick = { choosingDate = true },
+                            enabled = !vm.busy,
+                        )
+                    },
+                ) {
+                    dateText = it
+                    dateError = null
+                }
                 if (candidates.isNotEmpty()) {
                     Text("Или выберите уже записанную трату на эту сумму")
                     candidates.forEach { candidate ->
@@ -118,22 +138,73 @@ internal fun UtilityPaymentDialog(
         },
         dismissButton = { TratyTextButton(onClick = onDismiss, enabled = !vm.busy) { Text("Отмена") } },
     )
+    if (choosingDate) {
+        DatePickerModal(
+            initialDate = runCatching { HousingDates.parse(dateText) }.getOrNull(),
+            latestDate = today,
+            onDateSelected = {
+                dateText = HousingDates.format(it)
+                dateError = null
+            },
+            onDismiss = { choosingDate = false },
+        )
+    }
 }
 
 @Composable
 internal fun UtilityBillConfirmation(
+    bill: UtilityBillDetails,
     delete: Boolean,
     vm: UtilityBillsViewModel,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
     val action = if (delete) "Удалить квитанцию" else "Отвязать оплату"
+    val defaultText = if (delete) {
+        "Начисление «${bill.bill.title}» будет удалено. Если оно было оплачено, сама трата сохранится в «Тратах»."
+    } else {
+        "${utilityPaymentLabel(bill)}.\nЗапись об оплате сохранится в «Тратах»."
+    }
     AlertDialog(
         onDismissRequest = { if (!vm.busy) onDismiss() },
         containerColor = TratyTheme.colors.surface,
         title = { Text("$action?") },
-        text = { Text(vm.message ?: "Запись об оплате сохранится в «Тратах».") },
-        confirmButton = { TratyTextButton(onClick = onConfirm, enabled = !vm.busy) { Text(action) } },
+        text = { Text(vm.message ?: defaultText) },
+        confirmButton = {
+            TratyTextButton(
+                onClick = onConfirm,
+                enabled = !vm.busy,
+                contentColor = if (delete) TratyTheme.colors.expense else TratyTheme.colors.primary,
+            ) { Text(action) }
+        },
+        dismissButton = { TratyTextButton(onClick = onDismiss, enabled = !vm.busy) { Text("Отмена") } },
+    )
+}
+
+@Composable
+internal fun UtilityTemplateDeleteDialog(
+    template: UtilityTemplate,
+    vm: UtilityBillsViewModel,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = { if (!vm.busy) onDismiss() },
+        containerColor = TratyTheme.colors.surface,
+        title = { Text("Убрать из формата квартиры?") },
+        text = {
+            Text(
+                vm.message
+                    ?: "Услуга «${template.name}» больше не будет предлагаться в новых месяцах. Уже записанные начисления сохранятся.",
+            )
+        },
+        confirmButton = {
+            TratyTextButton(
+                onClick = onConfirm,
+                enabled = !vm.busy,
+                contentColor = TratyTheme.colors.expense,
+            ) { Text("Убрать") }
+        },
         dismissButton = { TratyTextButton(onClick = onDismiss, enabled = !vm.busy) { Text("Отмена") } },
     )
 }

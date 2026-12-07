@@ -64,7 +64,6 @@ fun BudgetScreen(onBack: () -> Unit, onOpenWeekly: () -> Unit = {}, vm: BudgetVi
     val categories by vm.categories.collectAsStateWithLifecycle()
     val total by vm.total.collectAsStateWithLifecycle()
     val promised by vm.promised.collectAsStateWithLifecycle()
-    val alertsOn by vm.alertsEnabled.collectAsStateWithLifecycle()
     val categoryTotals = remember(plans) { planTotals(plans) }
     // С общим лимитом шапка показывает его и все траты месяца, без него — сумму планов категорий
     val totals = total?.let { PlanTotals(it.planned, it.spent) } ?: categoryTotals
@@ -157,14 +156,6 @@ fun BudgetScreen(onBack: () -> Unit, onOpenWeekly: () -> Unit = {}, vm: BudgetVi
             }
             item {
                 WeeklyTasksEntryCard(onOpenWeekly, Modifier.padding(horizontal = TratyTheme.spacing.lg))
-            }
-            item {
-                BudgetAlertsCard(
-                    enabled = alertsOn,
-                    hasPlans = plans.isNotEmpty() || total != null,
-                    onChange = vm::setAlertsEnabled,
-                    modifier = Modifier.padding(horizontal = TratyTheme.spacing.lg),
-                )
             }
             if (startDay != 1) {
                 item {

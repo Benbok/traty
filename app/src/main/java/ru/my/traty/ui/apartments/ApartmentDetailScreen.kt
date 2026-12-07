@@ -24,7 +24,6 @@ import ru.my.traty.data.apartments.*
 import ru.my.traty.data.sameName
 import ru.my.traty.ui.designsystem.components.*
 import ru.my.traty.ui.designsystem.theme.TratyTheme
-import ru.my.traty.ui.formatRub
 import java.time.YearMonth
 import kotlin.time.Duration.Companion.seconds
 
@@ -41,6 +40,7 @@ fun ApartmentDetailScreen(
     onOpenMeter: (Long) -> Unit,
     onOpenResource: (ResourceType) -> Unit,
     month: YearMonth,
+    monthAutoResolved: Boolean,
     onMonthChange: (YearMonth) -> Unit,
     vm: ApartmentDetailViewModel = viewModel(key = "apartment-$apartmentId"),
     billsVm: UtilityBillsViewModel = viewModel(key = "utility-$apartmentId"),
@@ -52,6 +52,15 @@ fun ApartmentDetailScreen(
         .collectAsStateWithLifecycle(initialValue = null)
     val templates by remember(apartmentId, billsVm) { billsVm.observeTemplates(apartmentId) }
         .collectAsStateWithLifecycle(initialValue = emptyList())
+    val tenantShareConfig by remember(apartmentId, billsVm) { billsVm.observeTenantShare(apartmentId) }
+        .collectAsStateWithLifecycle(initialValue = TenantShareConfig())
+
+    LaunchedEffect(apartmentId, monthAutoResolved, allBills != null, s.apartments.isNotEmpty()) {
+        val loadedBills = allBills ?: return@LaunchedEffect
+        if (!monthAutoResolved && s.apartments.any { it.id == apartmentId }) {
+            onMonthChange(defaultApartmentDetailMonth(s, apartmentId, loadedBills, templates))
+        }
+    }
 
     val meters = s.meters.filter { it.apartmentId == apartmentId }
     val submissions = remember(s, apartmentId, month) { utilityMeterSummary(s, apartmentId, month.utilityKey()) }
@@ -67,6 +76,7 @@ fun ApartmentDetailScreen(
     var legacyDraft by remember { mutableStateOf<UtilityBillDraft?>(null) }
     var payment by remember { mutableStateOf<Pair<UtilityBillDetails, List<ExpenseWithCategory>>?>(null) }
     var confirmation by remember { mutableStateOf<Pair<UtilityBillDetails, Boolean>?>(null) }
+    var deletingTemplate by remember { mutableStateOf<UtilityTemplate?>(null) }
     var sharePreview by remember { mutableStateOf(false) }
 
     val snackbar = remember { SnackbarHostState() }
@@ -84,7 +94,7 @@ fun ApartmentDetailScreen(
     val addMeter = { editingMeter = Meter(apartmentId = apartmentId, name = "", resource = "COLD_WATER") }
     val addService = { serviceDraft = UtilityServiceDraft(apartmentId = apartmentId, month = month.utilityKey()) }
     val readyBills = allBills != null && !billsVm.busy && !billsVm.voiceBusy
-    val (monthStatus, monthTone) = apartmentDetailMonthStatus(selectedTab, submissions, utilitySummary)
+    val (monthStatus, monthTone) = apartmentDetailMonthStatus(selectedTab, month, submissions, utilitySummary)
 
     HousingPage(
         title = apartment?.name ?: "Квартира",
@@ -125,7 +135,7 @@ fun ApartmentDetailScreen(
         }
         when (selectedTab) {
             ApartmentDetailTab.METERS -> apartmentMetersTab(
-                meters, s, submissionsByMeter, vm, apartment != null, addMeter, onOpenMeter, { editingMeter = it },
+                meters, s, submissionsByMeter, month, vm, apartment != null, addMeter, onOpenMeter, { editingMeter = it },
             )
             ApartmentDetailTab.PAYMENTS -> utilityPaymentsTab(
                 apartmentId = apartmentId,
@@ -138,7 +148,7 @@ fun ApartmentDetailScreen(
                 onPay = { bill -> billsVm.loadPayments(bill.bill.id) { payment = bill to it } },
                 onUnlink = { bill -> confirmation = bill to false },
                 onDeleteBill = { bill -> confirmation = bill to true },
-                onDeleteTemplate = { tpl -> billsVm.deleteTemplate(tpl.id) },
+                onDeleteTemplate = { tpl -> deletingTemplate = tpl },
             )
             ApartmentDetailTab.CONSUMPTION -> apartmentConsumptionTab(
                 meters, s, month, { selectedTab = ApartmentDetailTab.METERS }, onOpenResource,
@@ -147,10 +157,12 @@ fun ApartmentDetailScreen(
     }
 
     ApartmentDetailDialogs(
+        apartmentId = apartmentId,
         apartmentName = apartment?.name,
         month = month,
+        snapshot = s,
         templates = templates,
-        submissions = submissions,
+        tenantShareConfig = tenantShareConfig,
         currentBills = allBills.orEmpty().filter { it.bill.month == month.utilityKey() },
         billsVm = billsVm,
         serviceDraft = serviceDraft,
@@ -161,6 +173,8 @@ fun ApartmentDetailScreen(
         onDismissPayment = { payment = null },
         confirmation = confirmation,
         onDismissConfirmation = { confirmation = null },
+        deletingTemplate = deletingTemplate,
+        onDismissDeletingTemplate = { deletingTemplate = null },
         sharePreview = sharePreview,
         onDismissShare = { sharePreview = false },
     )
@@ -205,22 +219,25 @@ private fun UtilitySavedSnackbar(
 
 private fun apartmentDetailMonthStatus(
     tab: ApartmentDetailTab,
+    month: YearMonth,
     submissions: List<UtilityMeterReading>,
     utilitySummary: UtilityMonthSummary?,
 ): Pair<String?, HousingBadgeTone> = when (tab) {
     ApartmentDetailTab.METERS -> {
-        val pair = meterSubmissionSummary(submissions)
-        if (pair == null) null to HousingBadgeTone.NEUTRAL
-        else pair.first to if (pair.second) HousingBadgeTone.WARNING else HousingBadgeTone.POSITIVE
+        val status = meterSubmissionSummary(submissions, month)
+        if (status == null) null to HousingBadgeTone.NEUTRAL
+        else status.text to status.tone
     }
     ApartmentDetailTab.PAYMENTS -> when {
         utilitySummary == null -> null to HousingBadgeTone.NEUTRAL
         utilitySummary.totalAccruedKopecks == 0L && utilitySummary.pendingTemplateCount > 0 ->
-            "Ожидают ввода: ${utilitySummary.pendingTemplateCount}" to HousingBadgeTone.NEUTRAL
+            "Ждут ввода: ${utilitySummary.pendingTemplateCount}" to HousingBadgeTone.NEUTRAL
         utilitySummary.totalAccruedKopecks == 0L -> "Начислений нет" to HousingBadgeTone.NEUTRAL
-        utilitySummary.totalPaidKopecks >= utilitySummary.totalAccruedKopecks ->
-            "Оплачено ${formatRub(utilitySummary.totalPaidKopecks)}" to HousingBadgeTone.POSITIVE
-        else -> "Начислено ${formatRub(utilitySummary.totalAccruedKopecks)} · К оплате ${formatRub(utilitySummary.totalAccruedKopecks - utilitySummary.totalPaidKopecks)}" to HousingBadgeTone.WARNING
+        utilitySummary.unpaidCount == 0 && utilitySummary.pendingTemplateCount == 0 ->
+            "Все оплачены" to HousingBadgeTone.POSITIVE
+        utilitySummary.unpaidCount == 0 ->
+            "Оплачены · ждут ввода: ${utilitySummary.pendingTemplateCount}" to HousingBadgeTone.NEUTRAL
+        else -> "К оплате: ${utilitySummary.unpaidCount}" to HousingBadgeTone.WARNING
     }
     ApartmentDetailTab.CONSUMPTION -> "Расход ресурсов за месяц" to HousingBadgeTone.NEUTRAL
 }
@@ -260,6 +277,7 @@ private fun LazyListScope.apartmentMetersTab(
     meters: List<Meter>,
     snapshot: ApartmentSnapshot,
     submissionsByMeter: Map<Long, UtilityMeterReading>,
+    month: YearMonth,
     vm: ApartmentDetailViewModel,
     hasApartment: Boolean,
     addMeter: () -> Unit,
@@ -279,7 +297,7 @@ private fun LazyListScope.apartmentMetersTab(
         if (group.isNotEmpty()) {
             item(key = "res-title-${resource.name}") { HousingSectionTitle(resource.title) }
             items(group, key = { it.id }) { meter ->
-                MeterSummaryCard(meter, snapshot, submissionsByMeter[meter.id], onOpen = { onOpenMeter(meter.id) }) {
+                MeterSummaryCard(meter, snapshot, submissionsByMeter[meter.id], month, onOpen = { onOpenMeter(meter.id) }) {
                     MeterActions(meter, vm) { onEditMeter(meter) }
                 }
             }
@@ -289,7 +307,7 @@ private fun LazyListScope.apartmentMetersTab(
     if (archived.isNotEmpty()) {
         item(key = "res-title-archived") { HousingSectionTitle("Архивные приборы") }
         items(archived, key = { it.id }) { meter ->
-            MeterSummaryCard(meter, snapshot, submissionsByMeter[meter.id], onOpen = { onOpenMeter(meter.id) }) {
+            MeterSummaryCard(meter, snapshot, submissionsByMeter[meter.id], month, onOpen = { onOpenMeter(meter.id) }) {
                 MeterActions(meter, vm) { onEditMeter(meter) }
             }
         }
@@ -326,10 +344,12 @@ private fun LazyListScope.apartmentConsumptionTab(
 
 @Composable
 private fun ApartmentDetailDialogs(
+    apartmentId: Long,
     apartmentName: String?,
     month: YearMonth,
+    snapshot: ApartmentSnapshot,
     templates: List<UtilityTemplate>,
-    submissions: List<UtilityMeterReading>,
+    tenantShareConfig: TenantShareConfig,
     currentBills: List<UtilityBillDetails>,
     billsVm: UtilityBillsViewModel,
     serviceDraft: UtilityServiceDraft?,
@@ -340,6 +360,8 @@ private fun ApartmentDetailDialogs(
     onDismissPayment: () -> Unit,
     confirmation: Pair<UtilityBillDetails, Boolean>?,
     onDismissConfirmation: () -> Unit,
+    deletingTemplate: UtilityTemplate?,
+    onDismissDeletingTemplate: () -> Unit,
     sharePreview: Boolean,
     onDismissShare: () -> Unit,
 ) {
@@ -347,12 +369,28 @@ private fun ApartmentDetailDialogs(
     legacyDraft?.let { UtilityBillEditor(it, billsVm, onDismissLegacy) }
     payment?.let { (item, candidates) -> UtilityPaymentDialog(item, candidates, billsVm, onDismissPayment) }
     confirmation?.let { (bill, delete) ->
-        UtilityBillConfirmation(delete, billsVm, onDismiss = onDismissConfirmation) {
+        UtilityBillConfirmation(bill, delete, billsVm, onDismiss = onDismissConfirmation) {
             if (delete) billsVm.delete(bill.bill.id, onDismissConfirmation)
             else billsVm.unlink(bill.bill.id, onDismissConfirmation)
         }
     }
+    deletingTemplate?.let { tpl ->
+        UtilityTemplateDeleteDialog(tpl, billsVm, onDismiss = onDismissDeletingTemplate) {
+            billsVm.deleteTemplate(tpl.id, onDismissDeletingTemplate)
+        }
+    }
     if (sharePreview && apartmentName != null) {
-        UtilityShareDialog(utilityShareText(apartmentName, month, submissions, currentBills), onDismissShare)
+        val shareMeters = remember(snapshot, apartmentId, month) {
+            monthMeterReadingsForShare(snapshot, apartmentId, month)
+        }
+        UtilityShareSheet(
+            apartmentName = apartmentName,
+            month = month,
+            meters = shareMeters,
+            bills = currentBills,
+            initialConfig = tenantShareConfig,
+            onConfigChange = { billsVm.saveTenantShare(apartmentId, it) },
+            onDismiss = onDismissShare,
+        )
     }
 }

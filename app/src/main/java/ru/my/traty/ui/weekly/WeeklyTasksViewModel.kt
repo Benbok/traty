@@ -9,7 +9,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -60,9 +59,6 @@ class WeeklyTasksViewModel(app: Application) : AndroidViewModel(app) {
         c.db.categories().observeActiveWithSubs().map { it.selectable() }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val notifyEnabled: StateFlow<Boolean> = c.settings.flow.map { it.weeklyTasksNotify }.distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
-
     /** Сообщение для снекбара («Замены не нашлось» и т. п.); экран сбрасывает его после показа. */
     val message = MutableStateFlow<String?>(null)
 
@@ -82,8 +78,6 @@ class WeeklyTasksViewModel(app: Application) : AndroidViewModel(app) {
     fun add(type: WeeklyTaskType, category: CategoryWithSubs?, target: Long) = launchSafely {
         repo.add(WeeklyTaskTexts.customTask(LocalDate.now(), type, category?.category?.id, category?.category?.name.orEmpty(), target))
     }
-
-    fun setNotify(enabled: Boolean) = launchSafely { c.settings.setWeeklyTasksNotify(enabled) }
 
     private fun launchSafely(block: suspend () -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {

@@ -52,6 +52,7 @@ fun SettingsScreen(
     onOpenDebts: () -> Unit = {},
     onOpenBudget: () -> Unit = {},
     onOpenAi: () -> Unit = {},
+    onOpenNotifications: () -> Unit = {},
     onOpenOnboarding: () -> Unit = {},
     onOpenHelp: () -> Unit = {},
     onOpenFeedback: () -> Unit = {},
@@ -202,7 +203,7 @@ fun SettingsScreen(
             }
         }
 
-        DailyDigestSettingsCard(enabled = saved.dailyDigestEnabled, time = saved.dailyDigestTime)
+        NotificationsSettingsCard(settings = saved, onOpen = onOpenNotifications)
 
         // Секция: Метки на тратах
         val labelsOn = saved.labelsEnabled

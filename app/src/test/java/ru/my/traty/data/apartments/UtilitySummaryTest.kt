@@ -1,8 +1,10 @@
 package ru.my.traty.data.apartments
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import java.time.LocalDate
+import java.time.YearMonth
 
 class UtilitySummaryTest {
     @Test
@@ -57,5 +59,57 @@ class UtilitySummaryTest {
             submissionReadings = listOf(SubmissionReading(1, 1)),
         )
         assertEquals(emptyList<String>(), utilityMeterSummary(submitted, month = 202611, apartmentId = 1).single().missingCodes)
+    }
+
+    @Test
+    fun meterMonthSummaryShowsSelectedMonthAndExcludesFutureMonths() {
+        val meter = Meter(1, 1, "Кухня", "COLD_WATER")
+        val sept = ReadingDates.encode(LocalDate.of(2026, 9, 25))
+        val oct = ReadingDates.encode(LocalDate.of(2026, 10, 25))
+        val dec = ReadingDates.encode(LocalDate.of(2026, 12, 5))
+        val snapshot = ApartmentSnapshot(
+            meters = listOf(meter),
+            registers = listOf(MeterRegister(10, 1)),
+            readings = listOf(
+                MeterReading(100, 10, sept, 10_000),
+                MeterReading(101, 10, oct, 14_000),
+                MeterReading(102, 10, dec, 22_000),
+            ),
+        )
+
+        val octSummary = meterMonthSummary(meter, snapshot, submission = null, month = YearMonth.of(2026, 10))
+        val octReg = octSummary.registers.single()
+        assertEquals(MeterMonthSource.MEASURED, octReg.source)
+        assertEquals(14_000L, octReg.reading?.valueMilli)
+
+        val novSummary = meterMonthSummary(meter, snapshot, submission = null, month = YearMonth.of(2026, 11))
+        val novReg = novSummary.registers.single()
+        assertEquals(MeterMonthSource.NONE, novReg.source)
+        assertNull(novReg.reading)
+        assertEquals(14_000L, novReg.previousReading?.valueMilli)
+    }
+
+    @Test
+    fun meterMonthSummaryPrefersReadingMeasuredInMonthOverOlderSubmissionTaggedForThatMonth() {
+        val meter = Meter(3, 1, "Туалет", "HOT_WATER")
+        val oct = ReadingDates.encode(LocalDate.of(2026, 10, 26))
+        val nov = ReadingDates.encode(LocalDate.of(2026, 11, 26))
+        val novSubmitDate = ReadingDates.encode(LocalDate.of(2026, 11, 18))
+        val snapshot = ApartmentSnapshot(
+            meters = listOf(meter),
+            registers = listOf(MeterRegister(3, 3)),
+            readings = listOf(
+                MeterReading(30, 3, oct, 340_000L),
+                MeterReading(41, 3, nov, 344_000L),
+            ),
+            submissions = listOf(ReadingSubmission(1, 3, novSubmitDate, 202611)),
+            submissionReadings = listOf(SubmissionReading(1, 30)),
+        )
+
+        val submission = utilityMeterSummary(snapshot, 1L, 202611).single()
+        val summary = meterMonthSummary(meter, snapshot, submission, YearMonth.of(2026, 11))
+        val reg = summary.registers.single()
+        assertEquals(MeterMonthSource.MEASURED, reg.source)
+        assertEquals(344_000L, reg.reading?.valueMilli)
     }
 }

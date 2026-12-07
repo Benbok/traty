@@ -12,6 +12,7 @@ import kotlinx.coroutines.withContext
 import ru.my.traty.TratyApp
 import ru.my.traty.capture.utility.UtilityVoiceParser
 import ru.my.traty.data.ExpenseWithCategory
+import ru.my.traty.data.apartments.TenantShareConfig
 import ru.my.traty.data.apartments.UtilityBill
 import ru.my.traty.data.apartments.UtilityCharge
 import ru.my.traty.data.apartments.UtilityTemplate
@@ -21,6 +22,7 @@ import java.time.LocalDate
 class UtilityBillsViewModel(app: Application) : HousingViewModel(app) {
     private val container = (app as TratyApp).container
     private val bills = container.utilityBills
+    private val tenantShare = container.tenantShare
 
     var voiceBusy by mutableStateOf(false)
         private set
@@ -33,6 +35,20 @@ class UtilityBillsViewModel(app: Application) : HousingViewModel(app) {
     fun observe(apartmentId: Long) = bills.observe(apartmentId)
 
     fun observeTemplates(apartmentId: Long) = bills.observeTemplates(apartmentId)
+
+    fun observeTenantShare(apartmentId: Long) = tenantShare.observe(apartmentId)
+
+    fun saveTenantShare(apartmentId: Long, config: TenantShareConfig) {
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { tenantShare.save(apartmentId, config) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Настройка доли не критична для сохранения начислений
+            }
+        }
+    }
 
     fun save(bill: UtilityBill, charges: List<UtilityCharge>, onSaved: () -> Unit) =
         change(onSaved, "Не удалось сохранить квитанцию.") { bills.save(bill, charges) }

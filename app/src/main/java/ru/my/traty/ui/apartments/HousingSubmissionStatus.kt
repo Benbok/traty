@@ -1,25 +1,61 @@
 package ru.my.traty.ui.apartments
 
 import androidx.compose.runtime.Composable
+import ru.my.traty.data.apartments.UtilityCycle
 import ru.my.traty.data.apartments.UtilityMeterReading
+import java.time.LocalDate
 import java.time.YearMonth
 
 internal fun YearMonth.utilityKey(): Int = year * 100 + monthValue
 
-internal fun meterSubmissionSummary(meters: List<UtilityMeterReading>): Pair<String, Boolean>? {
+internal data class MeterSubmissionCycleStatus(
+    val text: String,
+    val tone: HousingBadgeTone,
+    val needsAttention: Boolean,
+)
+
+internal fun meterSubmissionSummary(
+    meters: List<UtilityMeterReading>,
+    month: YearMonth = YearMonth.now(),
+    today: LocalDate = LocalDate.now(),
+): MeterSubmissionCycleStatus? {
     if (meters.isEmpty()) return null
     val missing = meters.count { it.missingCodes.isNotEmpty() }
-    return if (missing == 0) "Показания: все переданы" to false
-    else "Передать показания: $missing из ${meters.size}" to true
+    if (missing == 0) {
+        return MeterSubmissionCycleStatus("Показания: все переданы", HousingBadgeTone.POSITIVE, needsAttention = false)
+    }
+    val currentMonth = YearMonth.from(today)
+    return when {
+        month.isBefore(currentMonth) -> MeterSubmissionCycleStatus(
+            text = "Не передано: $missing из ${meters.size}",
+            tone = HousingBadgeTone.WARNING,
+            needsAttention = true,
+        )
+        month.isAfter(currentMonth) -> MeterSubmissionCycleStatus(
+            text = "Будущий месяц",
+            tone = HousingBadgeTone.NEUTRAL,
+            needsAttention = false,
+        )
+        today.dayOfMonth < UtilityCycle.METER_REMINDER_START_DAY -> {
+            val text = if (missing == meters.size) {
+                "Сдача с ${UtilityCycle.METER_REMINDER_START_DAY} числа"
+            } else {
+                "Передано ${meters.size - missing} из ${meters.size} · с ${UtilityCycle.METER_REMINDER_START_DAY} числа"
+            }
+            MeterSubmissionCycleStatus(text, HousingBadgeTone.NEUTRAL, needsAttention = false)
+        }
+        else -> MeterSubmissionCycleStatus(
+            text = "Передать показания: $missing из ${meters.size}",
+            tone = HousingBadgeTone.WARNING,
+            needsAttention = true,
+        )
+    }
 }
 
 @Composable
 internal fun HousingSubmissionOverview(meters: List<UtilityMeterReading>) {
-    val (text, missing) = meterSubmissionSummary(meters) ?: return
-    HousingStatusBadge(
-        text = text,
-        tone = if (missing) HousingBadgeTone.WARNING else HousingBadgeTone.POSITIVE,
-    )
+    val status = meterSubmissionSummary(meters) ?: return
+    HousingStatusBadge(text = status.text, tone = status.tone)
 }
 
 @Composable

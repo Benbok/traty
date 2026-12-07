@@ -19,6 +19,7 @@ import ru.my.traty.ui.budget.BudgetScreen
 import ru.my.traty.ui.feedback.FeedbackScreen
 import ru.my.traty.ui.recurring.RecurringScreen
 import ru.my.traty.ui.settings.AiSettingsScreen
+import ru.my.traty.ui.settings.NotificationsSettingsScreen
 import ru.my.traty.ui.settings.RulesScreen
 
 @RunWith(RobolectricTestRunner::class)
@@ -99,6 +100,22 @@ class BackNavigationTest {
         assertTrue("Back callback should be enabled when AiSettingsScreen is open", activity.onBackPressedDispatcher.hasEnabledCallbacks())
         activity.onBackPressedDispatcher.onBackPressed()
         assertTrue("onBack should be called when system back is pressed in AiSettingsScreen", backCalled)
+    }
+
+    @Test
+    fun notificationsSettingsScreenHandlesBack() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val activity = controller.get()
+        var backCalled = false
+
+        activity.setContent {
+            NotificationsSettingsScreen(onBack = { backCalled = true })
+        }
+
+        assertTrue("Back callback should be enabled when NotificationsSettingsScreen is open", activity.onBackPressedDispatcher.hasEnabledCallbacks())
+        activity.onBackPressedDispatcher.onBackPressed()
+        assertTrue("onBack should be called when system back is pressed in NotificationsSettingsScreen", backCalled)
+        controller.pause().stop().destroy()
     }
 
     @Test

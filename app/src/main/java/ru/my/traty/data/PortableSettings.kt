@@ -26,6 +26,12 @@ data class PortableSettings(
     val homePlanExpanded: Boolean? = null,
     val budgetAlertsEnabled: Boolean? = null,
     val weeklyTasksNotify: Boolean? = null,
+    val utilityMetersNotifyEnabled: Boolean? = null,
+    val utilityMetersDeadlineDay: Int? = null,
+    val utilityMetersDaysBefore: Int? = null,
+    val utilityPaymentNotifyEnabled: Boolean? = null,
+    val utilityPaymentDeadlineDay: Int? = null,
+    val utilityPaymentDaysBefore: Int? = null,
     val updateCheckEnabled: Boolean? = null,
 )
 
@@ -44,6 +50,12 @@ fun AppSettings.portable(): PortableSettings = PortableSettings(
     homePlanExpanded = homePlanExpanded,
     budgetAlertsEnabled = budgetAlertsEnabled,
     weeklyTasksNotify = weeklyTasksNotify,
+    utilityMetersNotifyEnabled = utilityMetersNotifyEnabled,
+    utilityMetersDeadlineDay = utilityMetersDeadlineDay,
+    utilityMetersDaysBefore = utilityMetersDaysBefore,
+    utilityPaymentNotifyEnabled = utilityPaymentNotifyEnabled,
+    utilityPaymentDeadlineDay = utilityPaymentDeadlineDay,
+    utilityPaymentDaysBefore = utilityPaymentDaysBefore,
     updateCheckEnabled = updateCheckEnabled,
 )
 

@@ -139,17 +139,19 @@ internal fun UtilityCaptureBar(
                     }
                 }
                 val hint = when (val s = recordState) {
-                    is RecordState.Listening -> s.partial.ifBlank { "Слушаю… «Электроснабжение 1800, Мосэнергосбыт л/с 123»" }
+                    is RecordState.Listening -> s.partial.ifBlank { "Слушаю…" }
                     is RecordState.Recognizing -> "Распознаю…"
-                    else -> if (busy) "Сохраняю…" else "Скажите: «Электроснабжение 1800р»"
+                    else -> if (busy) "Сохраняю…" else null
                 }
-                Text(
-                    text = hint,
-                    style = TratyTheme.typography.bodySmall,
-                    color = TratyTheme.colors.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (hint != null) {
+                    Text(
+                        text = hint,
+                        style = TratyTheme.typography.bodySmall,
+                        color = TratyTheme.colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             HorizontalDivider(color = TratyTheme.colors.borderSubtle)
         }

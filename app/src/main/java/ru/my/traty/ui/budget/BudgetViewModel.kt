@@ -133,9 +133,6 @@ class BudgetViewModel(app: Application) : AndroidViewModel(app) {
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, Promised())
 
-    val alertsEnabled: StateFlow<Boolean> = c.settings.flow.map { it.budgetAlertsEnabled }.distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
-
     /** Вся история трат — для подсказки суммы плана. */
     private val history: StateFlow<List<PlanSpend>> =
         c.db.expenses().observeAllWithCategory().map { list -> list.map { it.toPlanSpend(zone) } }
@@ -182,9 +179,5 @@ class BudgetViewModel(app: Application) : AndroidViewModel(app) {
     fun removeTotal() {
         val m = PlanMonth.of(period.value)
         viewModelScope.launch { repo.removeTotalFrom(m) }
-    }
-
-    fun setAlertsEnabled(enabled: Boolean) {
-        viewModelScope.launch { c.settings.setBudgetAlertsEnabled(enabled) }
     }
 }

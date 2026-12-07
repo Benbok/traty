@@ -24,40 +24,27 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
-import ru.my.traty.capture.summary
-import ru.my.traty.ui.budget.BudgetScreen
-import ru.my.traty.ui.weekly.WeeklyTasksScreen
+import ru.my.traty.data.onboarding.OnboardingExit
+import ru.my.traty.ui.apartments.ApartmentsRoute
 import ru.my.traty.ui.assistant.AssistantScreen
-import ru.my.traty.ui.charts.ChartsScreen
-import ru.my.traty.ui.designsystem.components.TratySnackbar
-import ru.my.traty.ui.designsystem.theme.TratyTheme
 import ru.my.traty.ui.capture.EntryConfirmSheet
-import ru.my.traty.ui.capture.RuleOfferDialog
 import ru.my.traty.ui.capture.PurchaseOfferHost
 import ru.my.traty.ui.capture.RecurringOfferHost
 import ru.my.traty.ui.capture.RecurringOfferViewModel
-import ru.my.traty.ui.feedback.FeedbackScreen
-import ru.my.traty.ui.home.EditExpenseOverlay
+import ru.my.traty.ui.capture.RuleOfferDialog
+import ru.my.traty.ui.charts.ChartsScreen
+import ru.my.traty.ui.designsystem.components.TratySnackbar
+import ru.my.traty.ui.designsystem.theme.TratyTheme
 import ru.my.traty.ui.home.ExpenseItemsViewModel
 import ru.my.traty.ui.home.HomeScreen
-import ru.my.traty.ui.purchases.PurchaseGoalScreen
 import ru.my.traty.ui.navigation.TratyNavTab
-import ru.my.traty.ui.help.HelpScreen
-import ru.my.traty.ui.whatsnew.WhatsNewSheet
-import ru.my.traty.ui.whatsnew.WhatsNewViewModel
 import ru.my.traty.ui.onboarding.OnboardingScreen
 import ru.my.traty.ui.onboarding.OnboardingViewModel
-import ru.my.traty.data.onboarding.OnboardingExit
-import ru.my.traty.ui.debt.DebtDetailScreen
-import ru.my.traty.ui.debt.DebtsListScreen
 import ru.my.traty.ui.reconcile.ReconcileMode
-import ru.my.traty.ui.reconcile.ReconcileScreen
-import ru.my.traty.ui.recurring.RecurringScreen
-import ru.my.traty.ui.settings.AiSettingsScreen
-import ru.my.traty.ui.settings.RulesScreen
 import ru.my.traty.ui.settings.SettingsScreen
 import ru.my.traty.ui.stats.StatsScreen
-import ru.my.traty.ui.receipt.ReceiptOverlay
+import ru.my.traty.ui.whatsnew.WhatsNewSheet
+import ru.my.traty.ui.whatsnew.WhatsNewViewModel
 
 /**
  * Корневой контейнер приложения Traty с нижней навигацией: Траты, Графики, Статистика, ИИ, Настройки.
@@ -67,6 +54,8 @@ fun TratyRoot(
     vm: MainViewModel = viewModel(),
     revealPurchaseGoals: Boolean = false,
     onPurchaseGoalsRevealed: () -> Unit = {},
+    revealApartments: Boolean = false,
+    onApartmentsRevealed: () -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(TratyNavTab.HOME) }
     var assistantDraft by rememberSaveable { mutableStateOf<String?>(null) }
@@ -76,7 +65,6 @@ fun TratyRoot(
     var showRecurring by rememberSaveable { mutableStateOf(false) }
     var showDebtsList by rememberSaveable { mutableStateOf(false) }
     var showHelp by rememberSaveable { mutableStateOf(false) }
-    // Тема справки, которую нужно сразу раскрыть (из «Что нового»)
     var helpTopicId by rememberSaveable { mutableStateOf<String?>(null) }
     val whatsNew: WhatsNewViewModel = viewModel()
     val whatsNewEntries by whatsNew.entries.collectAsStateWithLifecycle()
@@ -85,15 +73,14 @@ fun TratyRoot(
     var showWeekly by rememberSaveable { mutableStateOf(false) }
     var showPurchaseGoals by rememberSaveable { mutableStateOf(false) }
     var showAiSettings by rememberSaveable { mutableStateOf(false) }
+    var showNotifications by rememberSaveable { mutableStateOf(false) }
     var showFeedback by rememberSaveable { mutableStateOf(false) }
-    // null - экран сверки закрыт
     var reconcileMode by rememberSaveable { mutableStateOf<ReconcileMode?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val onboarding: OnboardingViewModel = viewModel()
     val itemsVm: ExpenseItemsViewModel = viewModel()
     val onboardingVisible by onboarding.visible.collectAsStateWithLifecycle()
     val onboardingPeriodStart by onboarding.periodStartDay.collectAsStateWithLifecycle()
-    // «Записать первую трату» из знакомства: лента включит микрофон и сбросит флаг
     var startRecording by remember { mutableStateOf(false) }
     val categories by vm.categories.collectAsStateWithLifecycle()
     val labels by vm.labels.collectAsStateWithLifecycle()
@@ -102,6 +89,14 @@ fun TratyRoot(
         if (revealPurchaseGoals) {
             tab = TratyNavTab.HOME
             showPurchaseGoals = false
+        }
+    }
+
+    LaunchedEffect(revealApartments) {
+        if (revealApartments) {
+            tab = TratyNavTab.HOME
+            showApartments = true
+            onApartmentsRevealed()
         }
     }
 
@@ -127,7 +122,6 @@ fun TratyRoot(
                 )
             }
         } catch (e: CancellationException) {
-            // Сообщение сменилось — старый эффект не должен стирать состояние нового (lastSaved, message)
             throw e
         } catch (_: Exception) {
             null
@@ -209,6 +203,7 @@ fun TratyRoot(
                         onOpenDebts = { showDebtsList = true },
                         onOpenBudget = { showBudget = true },
                         onOpenAi = { showAiSettings = true },
+                        onOpenNotifications = { showNotifications = true },
                         onOpenOnboarding = onboarding::show,
                         onOpenHelp = { showHelp = true },
                         onOpenFeedback = { showFeedback = true },
@@ -216,121 +211,54 @@ fun TratyRoot(
                 }
                 if (showApartments) {
                     Surface(Modifier.fillMaxSize(), color = TratyTheme.colors.background) {
-                        ru.my.traty.ui.apartments.ApartmentsRoute(onBack = { showApartments = false })
+                        ApartmentsRoute(onBack = { showApartments = false })
                     }
                 }
             }
         }
 
-        // Экран категорий открывается поверх, сохраняя состояние остальных экранов
-        if (showCategories) {
-            Surface(Modifier.fillMaxSize(), color = TratyTheme.colors.background) {
-                CategoriesScreen(onBack = { showCategories = false })
-            }
-        }
+        TratySubScreenOverlays(
+            vm = vm,
+            itemsVm = itemsVm,
+            categories = categories,
+            labels = labels,
+            showCategories = showCategories,
+            onCloseCategories = { showCategories = false },
+            showRecurring = showRecurring,
+            onCloseRecurring = { showRecurring = false },
+            showBudget = showBudget,
+            onCloseBudget = { showBudget = false },
+            showPurchaseGoals = showPurchaseGoals,
+            onClosePurchaseGoals = { showPurchaseGoals = false },
+            showWeekly = showWeekly,
+            onOpenWeekly = { showWeekly = true },
+            onCloseWeekly = { showWeekly = false },
+            showRules = showRules,
+            onCloseRules = { showRules = false },
+            showAiSettings = showAiSettings,
+            onCloseAiSettings = { showAiSettings = false },
+            showNotifications = showNotifications,
+            onCloseNotifications = { showNotifications = false },
+            showFeedback = showFeedback,
+            onCloseFeedback = { showFeedback = false },
+            showHelp = showHelp,
+            helpTopicId = helpTopicId,
+            onCloseHelp = {
+                showHelp = false
+                helpTopicId = null
+            },
+            onOpenOnboardingFromHelp = {
+                showHelp = false
+                onboarding.show()
+            },
+            showDebtsList = showDebtsList,
+            onCloseDebtsList = { showDebtsList = false },
+            selectedDebtId = selectedDebtId,
+            onSelectDebt = { selectedDebtId = it },
+            reconcileMode = reconcileMode,
+            onCloseReconcile = { reconcileMode = null },
+        )
 
-        if (showRecurring) {
-            Surface(Modifier.fillMaxSize(), color = TratyTheme.colors.background) {
-                RecurringScreen(onBack = { showRecurring = false })
-            }
-        }
-
-        if (showBudget) {
-            Surface(Modifier.fillMaxSize(), color = TratyTheme.colors.background) {
-                BudgetScreen(onBack = { showBudget = false }, onOpenWeekly = { showWeekly = true })
-            }
-        }
-
-        if (showPurchaseGoals) {
-            Surface(Modifier.fillMaxSize(), color = TratyTheme.colors.background) {
-                PurchaseGoalScreen(onBack = { showPurchaseGoals = false })
-            }
-        }
-
-        if (showWeekly) {
-            Surface(Modifier.fillMaxSize(), color = TratyTheme.colors.background) {
-                WeeklyTasksScreen(onBack = { showWeekly = false })
-            }
-        }
-
-        if (showRules) {
-            Surface(Modifier.fillMaxSize(), color = TratyTheme.colors.background) {
-                RulesScreen(vm = vm, onBack = { showRules = false })
-            }
-        }
-
-        if (showAiSettings) {
-            Surface(Modifier.fillMaxSize(), color = TratyTheme.colors.background) {
-                AiSettingsScreen(vm = vm, onBack = { showAiSettings = false })
-            }
-        }
-
-        if (showFeedback) {
-            Surface(Modifier.fillMaxSize(), color = TratyTheme.colors.background) {
-                FeedbackScreen(onBack = { showFeedback = false })
-            }
-        }
-
-        // Редактирование траты — отдельный экран поверх вкладок, как «Подписки»
-        vm.editing?.let { item ->
-            EditExpenseOverlay(
-                item = item,
-                vm = vm,
-                itemsVm = itemsVm,
-                categories = categories,
-                labels = labels[item.expense.id].orEmpty(),
-                onOpenDebt = { debtId -> selectedDebtId = debtId },
-            )
-        }
-
-        if (showHelp) {
-            Surface(Modifier.fillMaxSize(), color = TratyTheme.colors.background) {
-                HelpScreen(
-                    initialTopicId = helpTopicId,
-                    onBack = {
-                        showHelp = false
-                        helpTopicId = null
-                    },
-                    onOpenOnboarding = {
-                        showHelp = false
-                        onboarding.show()
-                    },
-                )
-            }
-        }
-
-        if (showDebtsList) {
-            Surface(Modifier.fillMaxSize(), color = TratyTheme.colors.background) {
-                DebtsListScreen(
-                    onBack = { showDebtsList = false },
-                    onSelectDebt = { debtId -> selectedDebtId = debtId },
-                )
-            }
-        }
-
-        selectedDebtId?.let { debtId ->
-            Surface(Modifier.fillMaxSize(), color = TratyTheme.colors.background) {
-                DebtDetailScreen(
-                    debtId = debtId,
-                    onBack = { selectedDebtId = null },
-                    onOpenExpense = { exp -> vm.editing = exp },
-                )
-            }
-        }
-
-        reconcileMode?.let { mode ->
-            Surface(Modifier.fillMaxSize(), color = TratyTheme.colors.background) {
-                ReconcileScreen(mode = mode, onBack = { reconcileMode = null })
-            }
-        }
-
-        // Чек по фото: ожидание разбора и обязательная проверка перед сохранением
-        ReceiptOverlay(categories = categories, onSaved = { result ->
-            vm.ruleOffer = result.ruleOffer
-            vm.message = result.summary()
-        })
-
-        // Знакомство поверх всего. Пока проверяем, показывать ли его, — пустой фон, чтобы лента не мелькнула
         when (onboardingVisible) {
             null -> Surface(Modifier.fillMaxSize(), color = TratyTheme.colors.background) {}
             true -> Surface(Modifier.fillMaxSize(), color = TratyTheme.colors.background) {
@@ -354,7 +282,6 @@ fun TratyRoot(
         }
     }
 
-    // После обновления: один раз показать новинки, но не поверх знакомства
     if (onboardingVisible == false && whatsNewEntries.isNotEmpty()) {
         WhatsNewSheet(
             entries = whatsNewEntries,
@@ -377,9 +304,7 @@ fun TratyRoot(
         )
     }
 
-    // «Добавить в Подписки?» — после окна проверки и вопроса о правиле, чтобы диалоги не накладывались
     RecurringOfferHost(visible = vm.confirm == null && vm.ruleOffer == null)
-    // «Доплата за холодильник?» / «Покупка частями?» — после окна проверки, вопроса о правиле и о подписке
     val recurringOffer by viewModel<RecurringOfferViewModel>().offer.collectAsStateWithLifecycle()
     PurchaseOfferHost(visible = vm.confirm == null && vm.ruleOffer == null && recurringOffer == null)
 

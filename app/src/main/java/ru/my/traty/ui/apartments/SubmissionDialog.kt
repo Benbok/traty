@@ -31,7 +31,7 @@ internal fun SubmissionDialog(
     onDismiss: () -> Unit,
 ) {
     var day by rememberSaveable { mutableStateOf(HousingDates.format(LocalDate.now())) }
-    var month by rememberSaveable { mutableStateOf(HousingDates.formatMonth(YearMonth.now())) }
+    var month by rememberSaveable { mutableStateOf(HousingDates.formatMonth(defaultSubmissionMonth(readings))) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     var choosingDay by rememberSaveable { mutableStateOf(false) }
     var choosingMonth by rememberSaveable { mutableStateOf(false) }

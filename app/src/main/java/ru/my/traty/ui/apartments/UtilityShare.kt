@@ -1,59 +1,84 @@
 package ru.my.traty.ui.apartments
 
-import android.content.ActivityNotFoundException
-import android.content.Intent
-import android.widget.Toast
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import ru.my.traty.data.apartments.ApartmentSnapshot
 import ru.my.traty.data.apartments.Meter
+import ru.my.traty.data.apartments.MeterMonthSource
 import ru.my.traty.data.apartments.ReadingValues
 import ru.my.traty.data.apartments.ResourceType
+import ru.my.traty.data.apartments.TenantShareItem
 import ru.my.traty.data.apartments.UtilityBillDetails
 import ru.my.traty.data.apartments.UtilityMeterReading
 import ru.my.traty.data.apartments.UtilityRegisterReading
-import ru.my.traty.ui.RU
-import ru.my.traty.ui.designsystem.components.TratyTextButton
-import ru.my.traty.ui.designsystem.theme.TratyTheme
+import ru.my.traty.data.apartments.meterMonthSummary
+import ru.my.traty.data.apartments.utilityMeterSummary
 import ru.my.traty.ui.formatMonth
 import ru.my.traty.ui.formatRub
-import java.math.BigDecimal
-import java.text.NumberFormat
 import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
 
+internal fun monthMeterReadingsForShare(
+    snapshot: ApartmentSnapshot,
+    apartmentId: Long,
+    month: YearMonth,
+): List<UtilityMeterReading> {
+    val submissionsByMeter = utilityMeterSummary(snapshot, apartmentId, month.utilityKey())
+        .associateBy { it.meter.id }
+    return snapshot.meters
+        .filter { it.apartmentId == apartmentId }
+        .mapNotNull { meter ->
+            val submission = submissionsByMeter[meter.id]
+            val summary = meterMonthSummary(meter, snapshot, submission, month)
+            val values = summary.registers.mapNotNull { reg ->
+                val point = reg.reading ?: return@mapNotNull null
+                UtilityRegisterReading(
+                    code = reg.code,
+                    reading = point,
+                    submittedAt = reg.submittedAt.takeIf { reg.source == MeterMonthSource.SUBMITTED },
+                )
+            }
+            if (values.isEmpty()) null else UtilityMeterReading(meter, values)
+        }
+}
+
 internal fun utilityShareText(
-    apartmentName: String,
     month: YearMonth,
     meters: List<UtilityMeterReading>,
-    bills: List<UtilityBillDetails>,
+    items: List<TenantShareItem>,
+    includeMeters: Boolean = true,
 ): String = buildString {
-    appendLine("$apartmentName · ${formatMonth(month)}")
-    appendLine()
-    appendLine("Переданные показания")
-    if (meters.isEmpty()) appendLine("За этот месяц нет данных по счётчикам")
-    meters.forEach { meter ->
-        appendLine(meterTitle(meter.meter))
-        meter.values.forEach { appendLine("• ${utilityReadingText(meter.meter, it)}") }
-    }
-    appendLine()
-    appendLine("Начисления")
-    if (bills.isEmpty()) appendLine("Квитанции за этот месяц не внесены")
-    bills.forEach { bill ->
-        appendLine(bill.bill.title)
-        bill.charges.forEach { appendLine("• ${it.name} · ${formatRub(it.amountKopecks)}") }
-        appendLine("Итого · ${formatRub(bill.totalKopecks)}")
-        appendLine(utilityPaymentLabel(bill))
+    appendLine("Аренда · ${formatMonth(month)}")
+
+    val nonEmptyMeters = meters.filter { meter -> meter.values.any { it.reading != null } }
+    if (includeMeters && nonEmptyMeters.isNotEmpty()) {
         appendLine()
+        appendLine("Показания счётчиков")
+        nonEmptyMeters.forEach { meter ->
+            appendLine(meterTitle(meter.meter))
+            meter.values.forEach { reg ->
+                if (reg.reading != null) appendLine("• ${utilityReadingText(meter.meter, reg)}")
+            }
+        }
     }
-    if (bills.isNotEmpty()) {
-        appendLine("Начислено за месяц · ${formatUtilityTotal(bills)}")
-        append("Оплачено · ${formatUtilityTotal(bills, payments = true)}")
+
+    appendLine()
+    appendLine("Начисления для оплаты")
+    val selected = items.filter { it.included }
+    if (selected.isEmpty()) {
+        appendLine("Пункты начислений не выбраны")
+    } else {
+        selected.forEach { item ->
+            if (item.percent >= 100) {
+                appendLine("• ${item.title} — ${formatRub(item.tenantAmountKopecks)}")
+            } else {
+                appendLine(
+                    "• ${item.title} (${item.percent}% от ${formatRub(item.fullAmountKopecks)}) — ${formatRub(item.tenantAmountKopecks)}",
+                )
+            }
+        }
+        appendLine()
+        val total = selected.sumOf { it.tenantAmountKopecks }
+        append("Итого к оплате · ${formatRub(total)}")
     }
 }.trimEnd()
 
@@ -64,7 +89,7 @@ internal fun meterTitle(meter: Meter): String {
 
 internal fun utilityReadingText(meter: Meter, value: UtilityRegisterReading): String {
     val tariff = if (value.code == "TOTAL") "" else "${value.code.replace('T', 'Т')} · "
-    val reading = value.reading ?: return "${tariff}Нет отметки о передаче"
+    val reading = value.reading ?: return "${tariff}Нет показаний"
     val unit = ResourceType.valueOf(meter.resource).unit
     val submission = value.submittedAt?.let { " · передано ${HousingDates.format(it)}" }.orEmpty()
     return "$tariff${ReadingValues.format(reading.valueMilli)} $unit · замер ${HousingDates.format(reading.measuredAt)}$submission"
@@ -81,33 +106,4 @@ internal fun utilityPaymentLabel(details: UtilityBillDetails): String {
         else -> "Оплачено ${formatRub(paid)}"
     }
     return "$label · ${HousingDates.format(date)}"
-}
-
-internal fun formatUtilityTotal(bills: List<UtilityBillDetails>, payments: Boolean = false): String {
-    val total = bills.sumOf {
-        BigDecimal.valueOf(if (payments) it.payment?.amountKopecks ?: 0L else it.totalKopecks, 2)
-    }
-    return NumberFormat.getNumberInstance(RU).apply { maximumFractionDigits = 2 }.format(total) + " ₽"
-}
-
-@Composable
-internal fun UtilityShareDialog(text: String, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = TratyTheme.colors.surface,
-        title = { Text("Сводка для отправки") },
-        text = { Text(text, modifier = Modifier.verticalScroll(rememberScrollState())) },
-        confirmButton = {
-            TratyTextButton(onClick = {
-                val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
-                try {
-                    context.startActivity(Intent.createChooser(intent, null))
-                } catch (_: ActivityNotFoundException) {
-                    Toast.makeText(context, "Нет приложения для отправки", Toast.LENGTH_SHORT).show()
-                }
-            }) { Text("Поделиться") }
-        },
-        dismissButton = { TratyTextButton(onClick = onDismiss) { Text("Закрыть") } },
-    )
 }

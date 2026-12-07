@@ -1,35 +1,23 @@
 package ru.my.traty.ui.budget
 
-import android.Manifest
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import ru.my.traty.data.budget.PlanMonth
 import ru.my.traty.data.budget.Promised
 import ru.my.traty.data.budget.TotalProgress
 import ru.my.traty.data.period.BillingPeriod
-import ru.my.traty.data.recurring.canNotify
 import ru.my.traty.ui.AmountInput
 import ru.my.traty.ui.designsystem.components.TratyAmountTextField
 import ru.my.traty.ui.designsystem.components.TratyButton
@@ -140,37 +128,6 @@ fun TotalLimitDialog(
         },
         dismissButton = { TratyTextButton(onClick = onDismiss) { Text("Отмена") } },
     )
-}
-
-/** Переключатель уведомлений о плане. На Android 13+ при включении спрашивает разрешение. */
-@Composable
-fun BudgetAlertsCard(enabled: Boolean, hasPlans: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    LaunchedEffect(enabled, hasPlans) {
-        if (enabled && hasPlans && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !context.canNotify()) {
-            permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-    }
-    TratyCard(modifier.fillMaxWidth()) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .toggleable(value = enabled, role = Role.Switch, onValueChange = onChange)
-                .padding(TratyTheme.spacing.md),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("Уведомлять о плане", style = TratyTheme.typography.titleSmall)
-                Text(
-                    "Когда потрачено 80 % плана категории или общего лимита и когда план выбран.",
-                    style = TratyTheme.typography.bodySmall,
-                    color = TratyTheme.colors.onSurfaceVariant,
-                )
-            }
-            Switch(checked = enabled, onCheckedChange = null)
-        }
-    }
 }
 
 /** Вход в «Задания на неделю» с экрана плана. */

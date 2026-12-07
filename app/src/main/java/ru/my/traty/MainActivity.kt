@@ -23,10 +23,12 @@ import ru.my.traty.ui.designsystem.theme.isDark
 import java.time.LocalDate
 
 const val ACTION_OPEN_PURCHASE_GOALS = "ru.my.traty.action.OPEN_PURCHASE_GOALS"
+const val ACTION_OPEN_APARTMENTS = "ru.my.traty.action.OPEN_APARTMENTS"
 
 class MainActivity : ComponentActivity() {
     private var receiptCameraRequested by mutableStateOf(false)
     private var purchaseGoalsRequested by mutableStateOf(false)
+    private var apartmentsRequested by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -34,6 +36,8 @@ class MainActivity : ComponentActivity() {
             ?: (intent.action == RECEIPT_CAMERA_ACTION)
         purchaseGoalsRequested = savedInstanceState?.getBoolean(ACTION_OPEN_PURCHASE_GOALS)
             ?: (intent.action == ACTION_OPEN_PURCHASE_GOALS)
+        apartmentsRequested = savedInstanceState?.getBoolean(ACTION_OPEN_APARTMENTS)
+            ?: (intent.action == ACTION_OPEN_APARTMENTS)
         setContent {
             val vm: MainViewModel = viewModel()
             val settings by vm.settings.collectAsStateWithLifecycle()
@@ -66,6 +70,8 @@ class MainActivity : ComponentActivity() {
                     vm = vm,
                     revealPurchaseGoals = purchaseGoalsRequested,
                     onPurchaseGoalsRevealed = { purchaseGoalsRequested = false },
+                    revealApartments = apartmentsRequested,
+                    onApartmentsRevealed = { apartmentsRequested = false },
                 )
                 ReceiptCameraEntry(
                     requested = receiptCameraRequested,
@@ -81,12 +87,14 @@ class MainActivity : ComponentActivity() {
         when (intent.action) {
             RECEIPT_CAMERA_ACTION -> receiptCameraRequested = true
             ACTION_OPEN_PURCHASE_GOALS -> purchaseGoalsRequested = true
+            ACTION_OPEN_APARTMENTS -> apartmentsRequested = true
         }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean(RECEIPT_CAMERA_ACTION, receiptCameraRequested)
         outState.putBoolean(ACTION_OPEN_PURCHASE_GOALS, purchaseGoalsRequested)
+        outState.putBoolean(ACTION_OPEN_APARTMENTS, apartmentsRequested)
         super.onSaveInstanceState(outState)
     }
 }

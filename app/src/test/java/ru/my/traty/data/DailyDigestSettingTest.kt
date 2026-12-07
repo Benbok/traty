@@ -48,4 +48,33 @@ class DailyDigestSettingTest {
             settings.restore(previous)
         }
     }
+
+    @Test
+    fun utilityReminderSettingsRoundTripThroughBackupCopy() = runTest {
+        val previous = settings.current().portable()
+        try {
+            settings.setUtilityMetersNotifyEnabled(false)
+            settings.setUtilityMetersDeadlineDay(23)
+            settings.setUtilityMetersDaysBefore(5)
+            settings.setUtilityPaymentNotifyEnabled(true)
+            settings.setUtilityPaymentDeadlineDay(12)
+            settings.setUtilityPaymentDaysBefore(2)
+
+            val copy = settings.current().portable()
+            settings.setUtilityMetersNotifyEnabled(true)
+            settings.setUtilityMetersDeadlineDay(25)
+            settings.setUtilityPaymentDeadlineDay(10)
+
+            settings.restore(copy)
+            val restored = settings.current()
+            assertEquals(false, restored.utilityMetersNotifyEnabled)
+            assertEquals(23, restored.utilityMetersDeadlineDay)
+            assertEquals(5, restored.utilityMetersDaysBefore)
+            assertEquals(true, restored.utilityPaymentNotifyEnabled)
+            assertEquals(12, restored.utilityPaymentDeadlineDay)
+            assertEquals(2, restored.utilityPaymentDaysBefore)
+        } finally {
+            settings.restore(previous)
+        }
+    }
 }

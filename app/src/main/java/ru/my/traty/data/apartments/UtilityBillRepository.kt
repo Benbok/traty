@@ -30,6 +30,10 @@ class UtilityBillRepository(private val db: AppDatabase, private val categories:
 
     fun observeAllTemplates(): Flow<List<UtilityTemplate>> = dao.observeAllTemplates()
 
+    suspend fun getAll(): List<UtilityBillDetails> = dao.getAll()
+
+    suspend fun getAllTemplates(): List<UtilityTemplate> = dao.getAllTemplates()
+
     suspend fun count(): Int = dao.count()
 
     suspend fun save(bill: UtilityBill, charges: List<UtilityCharge>): Long = db.withTransaction {

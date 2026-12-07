@@ -13,6 +13,15 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import ru.my.traty.data.apartments.DEFAULT_UTILITY_DAYS_BEFORE
+import ru.my.traty.data.apartments.DEFAULT_UTILITY_METERS_DEADLINE_DAY
+import ru.my.traty.data.apartments.DEFAULT_UTILITY_PAYMENT_DEADLINE_DAY
+import ru.my.traty.data.apartments.MAX_UTILITY_DAYS_BEFORE
+import ru.my.traty.data.apartments.MAX_UTILITY_DEADLINE_DAY
+import ru.my.traty.data.apartments.MIN_UTILITY_DAYS_BEFORE
+import ru.my.traty.data.apartments.MIN_UTILITY_DEADLINE_DAY
+import ru.my.traty.data.apartments.UtilityReminderConfig
+import ru.my.traty.data.apartments.UtilityReminderSettings
 import ru.my.traty.data.digest.DEFAULT_DIGEST_TIME
 import ru.my.traty.data.digest.DigestSettings
 import ru.my.traty.data.period.MAX_PERIOD_START_DAY
@@ -72,6 +81,13 @@ data class AppSettings(
     val budgetAlertsEnabled: Boolean = true,
     /** Уведомления о заданиях на неделю: новые в понедельник, итог в воскресенье. */
     val weeklyTasksNotify: Boolean = true,
+    /** Напоминания по квартирам: передача показаний и оплата ЖКУ. */
+    val utilityMetersNotifyEnabled: Boolean = true,
+    val utilityMetersDeadlineDay: Int = DEFAULT_UTILITY_METERS_DEADLINE_DAY,
+    val utilityMetersDaysBefore: Int = DEFAULT_UTILITY_DAYS_BEFORE,
+    val utilityPaymentNotifyEnabled: Boolean = true,
+    val utilityPaymentDeadlineDay: Int = DEFAULT_UTILITY_PAYMENT_DEADLINE_DAY,
+    val utilityPaymentDaysBefore: Int = DEFAULT_UTILITY_DAYS_BEFORE,
     /** Раз в полдня спрашивать у GitHub, не вышла ли новая версия. Больше ничего в сеть не уходит. */
     val updateCheckEnabled: Boolean = true,
     /** Когда в последний раз проверяли (epoch millis); 0 - ещё не проверяли. */
@@ -86,6 +102,11 @@ data class AppSettings(
 /** Распознавание фото использует собственную модель DeepSeek Flash. */
 val AppSettings.canScanReceipts: Boolean
     get() = deepseekKey.isNotBlank()
+
+fun AppSettings.utilityReminders(): UtilityReminderSettings = UtilityReminderSettings(
+    meters = UtilityReminderConfig(utilityMetersNotifyEnabled, utilityMetersDeadlineDay, utilityMetersDaysBefore).normalized(),
+    payments = UtilityReminderConfig(utilityPaymentNotifyEnabled, utilityPaymentDeadlineDay, utilityPaymentDaysBefore).normalized(),
+)
 
 internal fun encodeLines(lines: List<String>): String =
     lines.map { it.replace('\n', ' ').trim() }.filter { it.isNotEmpty() }.joinToString("\n")
@@ -131,6 +152,12 @@ class SettingsRepository(
         val onboardingSeen = booleanPreferencesKey("onboarding_seen")
         val whatsNewSeenVersion = stringPreferencesKey("whats_new_seen_version")
         val weeklyTasksNotify = booleanPreferencesKey("weekly_tasks_notify")
+        val utilityMetersNotify = booleanPreferencesKey("utility_meters_notify")
+        val utilityMetersDeadlineDay = intPreferencesKey("utility_meters_deadline_day")
+        val utilityMetersDaysBefore = intPreferencesKey("utility_meters_days_before")
+        val utilityPaymentNotify = booleanPreferencesKey("utility_payment_notify")
+        val utilityPaymentDeadlineDay = intPreferencesKey("utility_payment_deadline_day")
+        val utilityPaymentDaysBefore = intPreferencesKey("utility_payment_days_before")
         val updateCheck = booleanPreferencesKey("update_check")
         val updateCheckedAt = longPreferencesKey("update_checked_at")
         val updateVersion = stringPreferencesKey("update_version")
@@ -159,6 +186,16 @@ class SettingsRepository(
             homePlanExpanded = p[K.homePlanExpanded] ?: d.homePlanExpanded,
             budgetAlertsEnabled = p[K.budgetAlerts] ?: d.budgetAlertsEnabled,
             weeklyTasksNotify = p[K.weeklyTasksNotify] ?: d.weeklyTasksNotify,
+            utilityMetersNotifyEnabled = p[K.utilityMetersNotify] ?: d.utilityMetersNotifyEnabled,
+            utilityMetersDeadlineDay = (p[K.utilityMetersDeadlineDay] ?: d.utilityMetersDeadlineDay)
+                .coerceIn(MIN_UTILITY_DEADLINE_DAY, MAX_UTILITY_DEADLINE_DAY),
+            utilityMetersDaysBefore = (p[K.utilityMetersDaysBefore] ?: d.utilityMetersDaysBefore)
+                .coerceIn(MIN_UTILITY_DAYS_BEFORE, MAX_UTILITY_DAYS_BEFORE),
+            utilityPaymentNotifyEnabled = p[K.utilityPaymentNotify] ?: d.utilityPaymentNotifyEnabled,
+            utilityPaymentDeadlineDay = (p[K.utilityPaymentDeadlineDay] ?: d.utilityPaymentDeadlineDay)
+                .coerceIn(MIN_UTILITY_DEADLINE_DAY, MAX_UTILITY_DEADLINE_DAY),
+            utilityPaymentDaysBefore = (p[K.utilityPaymentDaysBefore] ?: d.utilityPaymentDaysBefore)
+                .coerceIn(MIN_UTILITY_DAYS_BEFORE, MAX_UTILITY_DAYS_BEFORE),
             updateCheckEnabled = p[K.updateCheck] ?: d.updateCheckEnabled,
             updateCheckedAtMillis = (p[K.updateCheckedAt] ?: 0L).coerceAtLeast(0L),
             updateVersion = p[K.updateVersion].orEmpty(),
@@ -201,6 +238,20 @@ class SettingsRepository(
             s.homePlanExpanded?.let { p[K.homePlanExpanded] = it }
             s.budgetAlertsEnabled?.let { p[K.budgetAlerts] = it }
             s.weeklyTasksNotify?.let { p[K.weeklyTasksNotify] = it }
+            s.utilityMetersNotifyEnabled?.let { p[K.utilityMetersNotify] = it }
+            s.utilityMetersDeadlineDay?.let {
+                p[K.utilityMetersDeadlineDay] = it.coerceIn(MIN_UTILITY_DEADLINE_DAY, MAX_UTILITY_DEADLINE_DAY)
+            }
+            s.utilityMetersDaysBefore?.let {
+                p[K.utilityMetersDaysBefore] = it.coerceIn(MIN_UTILITY_DAYS_BEFORE, MAX_UTILITY_DAYS_BEFORE)
+            }
+            s.utilityPaymentNotifyEnabled?.let { p[K.utilityPaymentNotify] = it }
+            s.utilityPaymentDeadlineDay?.let {
+                p[K.utilityPaymentDeadlineDay] = it.coerceIn(MIN_UTILITY_DEADLINE_DAY, MAX_UTILITY_DEADLINE_DAY)
+            }
+            s.utilityPaymentDaysBefore?.let {
+                p[K.utilityPaymentDaysBefore] = it.coerceIn(MIN_UTILITY_DAYS_BEFORE, MAX_UTILITY_DAYS_BEFORE)
+            }
             s.updateCheckEnabled?.let { p[K.updateCheck] = it }
         }
     }
@@ -277,6 +328,30 @@ class SettingsRepository(
 
     suspend fun setWeeklyTasksNotify(enabled: Boolean) {
         context.dataStore.edit { p -> p[K.weeklyTasksNotify] = enabled }
+    }
+
+    suspend fun setUtilityMetersNotifyEnabled(enabled: Boolean) {
+        context.dataStore.edit { p -> p[K.utilityMetersNotify] = enabled }
+    }
+
+    suspend fun setUtilityMetersDeadlineDay(day: Int) {
+        context.dataStore.edit { p -> p[K.utilityMetersDeadlineDay] = day.coerceIn(MIN_UTILITY_DEADLINE_DAY, MAX_UTILITY_DEADLINE_DAY) }
+    }
+
+    suspend fun setUtilityMetersDaysBefore(days: Int) {
+        context.dataStore.edit { p -> p[K.utilityMetersDaysBefore] = days.coerceIn(MIN_UTILITY_DAYS_BEFORE, MAX_UTILITY_DAYS_BEFORE) }
+    }
+
+    suspend fun setUtilityPaymentNotifyEnabled(enabled: Boolean) {
+        context.dataStore.edit { p -> p[K.utilityPaymentNotify] = enabled }
+    }
+
+    suspend fun setUtilityPaymentDeadlineDay(day: Int) {
+        context.dataStore.edit { p -> p[K.utilityPaymentDeadlineDay] = day.coerceIn(MIN_UTILITY_DEADLINE_DAY, MAX_UTILITY_DEADLINE_DAY) }
+    }
+
+    suspend fun setUtilityPaymentDaysBefore(days: Int) {
+        context.dataStore.edit { p -> p[K.utilityPaymentDaysBefore] = days.coerceIn(MIN_UTILITY_DAYS_BEFORE, MAX_UTILITY_DAYS_BEFORE) }
     }
 
     suspend fun setUpdateCheckEnabled(enabled: Boolean) {

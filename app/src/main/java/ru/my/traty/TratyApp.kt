@@ -77,6 +77,7 @@ open class TratyApp : Application() {
         if (parsePendingOnStart) {
             runCatching { RecurringReminderWork.schedule(this) }
             runCatching { DebtReminderWork.schedule(this) }
+            runCatching { ru.my.traty.data.apartments.UtilityReminderWork.schedule(this) }
             appScope.launch {
                 container.settings.digestSettings.distinctUntilChanged().collect { settings ->
                     runCatching { DailyDigestWork.schedule(this@TratyApp, settings) }
@@ -121,6 +122,7 @@ class AppContainer(
     val apartments = ru.my.traty.data.apartments.ApartmentRepository(db)
     val categories = CategoryRepository(db)
     val utilityBills = ru.my.traty.data.apartments.UtilityBillRepository(db, categories)
+    val tenantShare = ru.my.traty.data.apartments.TenantSharePreferences(context)
     val purchaseGoals = ru.my.traty.data.purchases.PurchaseGoalRepository(db, categories)
     val financialReports = ru.my.traty.data.reporting.FinancialReportRepository(db)
     val reconciliations = ReconciliationRepository(db, categories)
